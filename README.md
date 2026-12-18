@@ -19,6 +19,8 @@ WSL2 Ubuntu + CMake 환경에서 바로 빌드·실행할 수 있습니다.
 
 **개발 로드맵:** [`docs/1. 개발 로드맵.md`](<docs/1.%20개발%20로드맵.md>) — 명령 시스템 → 맵·경로탐색 → 전투 → 경제·생산 → AI 상대 → 저장·리플레이 → 연출 → 1.0
 
+**소스 코드 구조:** [`docs/2. 소스 코드 구조.md`](<docs/2.%20소스%20코드%20구조.md>) — 모듈·빌드 타깃, 고정 틱 루프, 렌더 보간, 시뮬레이션/입력/렌더링/창 생성, 테스트
+
 ## 파일 구조
 
 ```text
@@ -29,7 +31,7 @@ RTStrategy/
 │   └── fonts/          # HUD 폰트 NotoSans-Regular.ttf + OFL.txt(라이선스) — 빌드 시 실행 파일 옆으로 복사
 ├── CLAUDE.md           # Claude Code용 프로젝트 안내 + 개발 하네스 설명
 ├── .claude/            # Claude Code 하네스 (전문 에이전트/스킬)
-├── docs/               # 번호 매긴 설계 문서 (1. 개발 로드맵)
+├── docs/               # 번호 매긴 설계 문서 (1. 개발 로드맵, 2. 소스 코드 구조)
 ├── .clangd             # clangd 설정 (Cursor/VS Code 정의로 이동·자동완성)
 ├── .vscode/            # VS Code/Cursor 빌드/테스트 작업, F5 디버깅(gdb), 언어 서버 설정
 ├── scripts/
@@ -338,7 +340,6 @@ Host git-rts
 
 git remote add origin git@git-rts:HeroldPark/RTStrategy.git
 git remote -v
-
 ```
 
 # 2026-12-18
@@ -361,3 +362,4 @@ git remote -v
 - 개발 로드맵 작성: `docs/1. 개발 로드맵.md` (0.2.0 명령 시스템 ~ 1.0.0 안정화, 단계별 작업·담당 에이전트·완료 기준)
 - Cursor에서 Ctrl+클릭(정의로 이동)이 안 되던 문제: Cursor WSL 서버에 C++ 언어 확장이 없었음 → clangd 사용으로 설정(`.clangd`, `.vscode/settings.json`, 추천 확장 갱신)
 - HUD 폰트를 raylib 기본 비트맵 폰트에서 Noto Sans Regular(TTF, `assets/fonts/`)로 변경: `LoadFontEx` 32px + bilinear 필터, 로드 실패 시 기본 폰트로 대체. 빌드/배포 번들에 `assets/` 복사, 조작법 패널을 키/설명 두 열로 정렬
+- 소스 코드 레벨 설명 문서 작성: `docs/2. 소스 코드 구조-v0.1.0.md` (모듈·타깃, accumulator 루프, 렌더 보간, SimulateTick 3단계, 입력 좌표 규칙, 렌더링, 창 생성 대처, 테스트 14개, 트레이드오프·튜닝 상수)
