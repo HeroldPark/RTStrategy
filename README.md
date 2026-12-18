@@ -320,7 +320,7 @@ cd rts_starter-0.1.0-linux-x86_64
 ```
 ubuntu@ShanePark:~/.ssh$ ssh-keygen -t ed25519 -C "heroldpark@gmail.com" -f ~/.ssh/id_ed25519_rts
 ubuntu@ShanePark:~/.ssh$ cat id_ed25519_rts.pub
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILqzaI98mQAKppSgY72sKrkbemA2HBMeH3BY0Obm01iV heroldpark@gmail.com
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILqzaI98mQAKppSgY72sKrkbemA2HBMeH3BY0Obm01.. heroldpark@gmail.com
 
 => https://github.com/HeroldPark/RTStrategy/settings/keys 에서 등록
 
