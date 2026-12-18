@@ -1,0 +1,6 @@
+# clangd 설정 (Cursor / VS Code의 clangd 확장이 사용)
+# CMake가 만든 build/compile_commands.json으로 include 경로·C++17 플래그를 그대로 쓴다.
+CompileFlags:
+  CompilationDatabase: build
+Diagnostics:
+  UnusedIncludes: None

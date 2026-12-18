@@ -17,15 +17,21 @@ WSL2 Ubuntu + CMake 환경에서 바로 빌드·실행할 수 있습니다.
 - 배포: `bash scripts/package.sh` → `dist/*.tar.gz` + `~/rts/` 복사 (MobaXterm 환경도 `run.sh`가 처리)
 - Claude Code 하네스(`CLAUDE.md`, `.claude/`): 시뮬레이션·입력/카메라·렌더링·빌드·문서 전문 에이전트
 
+**개발 로드맵:** [`docs/1. 개발 로드맵.md`](<docs/1.%20개발%20로드맵.md>) — 명령 시스템 → 맵·경로탐색 → 전투 → 경제·생산 → AI 상대 → 저장·리플레이 → 연출 → 1.0
+
 ## 파일 구조
 
 ```text
 RTStrategy/
 ├── CMakeLists.txt      # C++17, FetchContent로 raylib 5.5 내려받기, rts_starter 타깃 (버전 지정)
 ├── README.md
+├── assets/
+│   └── fonts/          # HUD 폰트 NotoSans-Regular.ttf + OFL.txt(라이선스) — 빌드 시 실행 파일 옆으로 복사
 ├── CLAUDE.md           # Claude Code용 프로젝트 안내 + 개발 하네스 설명
 ├── .claude/            # Claude Code 하네스 (전문 에이전트/스킬)
-├── .vscode/            # VS Code 빌드/테스트 작업, F5 디버깅(gdb), IntelliSense 설정
+├── docs/               # 번호 매긴 설계 문서 (1. 개발 로드맵)
+├── .clangd             # clangd 설정 (Cursor/VS Code 정의로 이동·자동완성)
+├── .vscode/            # VS Code/Cursor 빌드/테스트 작업, F5 디버깅(gdb), 언어 서버 설정
 ├── scripts/
 │   └── package.sh      # 테스트 → Linux 배포 번들 생성 → ~/rts로 복사
 ├── src/                # include는 src/ 기준 경로: #include "core/unit.h"
@@ -90,22 +96,22 @@ cmake --build build -j && ctest --test-dir build --output-on-failure   # 전체
 ./build/rts_tests Separation          # 이름에 "Separation"이 들어간 테스트만
 ```
 
-| 테스트 | 확인하는 것 |
-| --- | --- |
-| `InitialUnits_CountIdsAndNoOverlap` | 초기 8기, id 1~8, 서로 겹치지 않음 |
-| `InitialUnits_StayStillWithoutCommands` | 명령이 없으면 100틱 동안 움직이지 않음 |
-| `Move_ReachesTargetAndStops` | 목표 도착 후 정지, 도착 후에도 `hasTarget` 유지 |
-| `Move_SpeedPerTickIsUnitSpeed` | 한 틱 이동량 = `UNIT_SPEED * FIXED_DT` |
-| `Move_DoesNotOvershootTarget` | 한 틱 이동량보다 가까운 목표에 정확히 멈춤 |
-| `Tick_SavesPreviousPositionBeforeMoving` | 매 틱 `previousPosition` 갱신 (렌더 보간 계약), 2틱 이상 확인 |
-| `Separation_PushesOverlappingUnitsApart` | 겹친 두 유닛이 대칭으로 밀려나고 거리가 줄지 않음 |
-| `Separation_HandlesIdenticalPositions` | 완전히 같은 좌표에서도 NaN 없이 분리 |
-| `Speed_IsClampedToUnitMaxSpeed` | separation이 더해져도 틱당 이동량 ≤ `UNIT_MAX_SPEED * FIXED_DT` |
-| `MoveCommand_NoSelectionDoesNothing` | 선택이 없으면 `false`, 목표 변경 없음 |
-| `MoveCommand_OnlySelectedUnitsGetTargets` | 선택된 유닛만 목표를 받음 |
-| `MoveCommand_FormationCenteredAndSpaced` | 대형 중심 = 클릭 지점, 슬롯 간격 ≥ `FORMATION_SPACING` |
-| `MoveCommand_GroupArrivesWithoutOverlap` | 8기 그룹 이동 10초 후 모두 슬롯 도착, 겹침 없음 |
-| `Determinism_SameInputsSameResult` | 같은 명령 → 비트 단위로 같은 위치 |
+| 테스트                                      | 확인하는 것                                                        |
+| ------------------------------------------- | ------------------------------------------------------------------ |
+| `InitialUnits_CountIdsAndNoOverlap`       | 초기 8기, id 1~8, 서로 겹치지 않음                                 |
+| `InitialUnits_StayStillWithoutCommands`   | 명령이 없으면 100틱 동안 움직이지 않음                             |
+| `Move_ReachesTargetAndStops`              | 목표 도착 후 정지, 도착 후에도 `hasTarget` 유지                  |
+| `Move_SpeedPerTickIsUnitSpeed`            | 한 틱 이동량 = `UNIT_SPEED * FIXED_DT`                           |
+| `Move_DoesNotOvershootTarget`             | 한 틱 이동량보다 가까운 목표에 정확히 멈춤                         |
+| `Tick_SavesPreviousPositionBeforeMoving`  | 매 틱 `previousPosition` 갱신 (렌더 보간 계약), 2틱 이상 확인    |
+| `Separation_PushesOverlappingUnitsApart`  | 겹친 두 유닛이 대칭으로 밀려나고 거리가 줄지 않음                  |
+| `Separation_HandlesIdenticalPositions`    | 완전히 같은 좌표에서도 NaN 없이 분리                               |
+| `Speed_IsClampedToUnitMaxSpeed`           | separation이 더해져도 틱당 이동량 ≤ `UNIT_MAX_SPEED * FIXED_DT` |
+| `MoveCommand_NoSelectionDoesNothing`      | 선택이 없으면 `false`, 목표 변경 없음                            |
+| `MoveCommand_OnlySelectedUnitsGetTargets` | 선택된 유닛만 목표를 받음                                          |
+| `MoveCommand_FormationCenteredAndSpaced`  | 대형 중심 = 클릭 지점, 슬롯 간격 ≥ `FORMATION_SPACING`          |
+| `MoveCommand_GroupArrivesWithoutOverlap`  | 8기 그룹 이동 10초 후 모두 슬롯 도착, 겹침 없음                    |
+| `Determinism_SameInputsSameResult`        | 같은 명령 → 비트 단위로 같은 위치                                 |
 
 - 테스트가 실제로 버그를 잡는지 시뮬레이션 코드를 일부러 망가뜨려 확인했습니다
   (`previousPosition` 저장 제거, 오버슈트 보정 제거, separation 한쪽만 적용, 속도 제한 약화 → 모두 실패로 검출).
@@ -117,14 +123,26 @@ cmake --build build -j && ctest --test-dir build --output-on-failure   # 전체
 
 ### VS Code
 
-`.vscode/`에 설정이 들어 있습니다 (C/C++ 확장 `ms-vscode.cpptools` 필요).
+`.vscode/`에 설정이 들어 있습니다. VS Code와 Cursor(WSL 원격) 모두 같은 설정을 씁니다.
 
-| 동작 | 방법 |
-| --- | --- |
-| 빌드 | `Ctrl+Shift+B` (`build` 작업) |
-| 테스트 | 명령 팔레트 → `Tasks: Run Test Task` |
-| 실행 / 배포 | 명령 팔레트 → `Tasks: Run Task` → `run` / `package` |
-| 디버깅 | `F5` → `rts_starter (Debug)` 또는 `rts_tests (Debug)` (gdb) |
+**필요한 확장 (WSL 쪽에 설치)**
+
+| 용도                             | Cursor                                                 | VS Code                                               |
+| -------------------------------- | ------------------------------------------------------ | ----------------------------------------------------- |
+| 정의로 이동(Ctrl+클릭)·자동완성 | `clangd` (`llvm-vs-code-extensions.vscode-clangd`) | `clangd` 또는 `ms-vscode.cpptools` (둘 중 하나만) |
+| F5 디버깅 (gdb)                  | `kylinideteam.cppdebug`                              | `ms-vscode.cpptools`                                |
+
+- Cursor에는 Microsoft C/C++ 확장(`ms-vscode.cpptools`)을 설치할 수 없습니다. 그래서 Cursor에서는 clangd를 씁니다.
+- clangd 확장은 WSL에 `clangd` 프로그램이 있어야 동작합니다: `sudo apt install -y clangd`
+- clangd는 저장소의 `.clangd` 설정에 따라 `build/compile_commands.json`을 읽습니다. 처음 한 번은 `build` 작업(또는 `cmake -B build`)이 필요합니다.
+- 설치 후 `Developer: Reload Window`. Ctrl+클릭이 안 되면 `clangd: Restart language server`를 실행하세요.
+
+| 동작        | 방법                                                               |
+| ----------- | ------------------------------------------------------------------ |
+| 빌드        | `Ctrl+Shift+B` (`build` 작업)                                  |
+| 테스트      | 명령 팔레트 → `Tasks: Run Test Task`                            |
+| 실행 / 배포 | 명령 팔레트 → `Tasks: Run Task` → `run` / `package`        |
+| 디버깅      | `F5` → `rts_starter (Debug)` 또는 `rts_tests (Debug)` (gdb) |
 
 - 디버깅은 별도 `build-debug/`에 Debug 빌드를 만들어 씁니다. 처음 한 번은 raylib를 다시 받아 빌드하느라 1~2분 걸립니다.
 - 디버그 실행과 `run` 작업은 `DISPLAY=:0`, `LIBGL_ALWAYS_INDIRECT` 해제 상태로 띄웁니다 (MobaXterm 환경 변수가 섞여도 WSLg 창으로 뜸).
@@ -153,8 +171,9 @@ LIBGL_ALWAYS_SOFTWARE=1 ./build/rts_starter
 | 마우스 휠                        | 커서 위치를 중심으로 줌 인 / 줌 아웃                                |
 | `Esc`                          | 종료                                                                |
 
-> HUD 텍스트는 raylib 기본 폰트에 한글 글리프가 없어서 영어로 표시합니다.
-> (한글 HUD가 필요하면 TTF 파일을 `LoadFontEx`로 불러 한글 코드포인트를 등록하면 됩니다.)
+> HUD는 `assets/fonts/NotoSans-Regular.ttf`(SIL OFL 1.1)를 `LoadFontEx`로 32px 아틀라스에 굽고 bilinear 필터로 축소해 그립니다.
+> 폰트는 실행 파일 위치(`GetApplicationDirectory()`) 기준 `assets/fonts/`에서 찾고, 없으면 raylib 기본 비트맵 폰트로 대체합니다.
+> ASCII 글리프만 굽기 때문에 HUD 텍스트는 영어로 표시합니다. (한글 HUD가 필요하면 한글 TTF를 쓰고 `LoadFontEx`에 한글 코드포인트를 넘기면 됩니다.)
 
 ## 4. 코드 읽기 가이드 (`src/`)
 
@@ -232,11 +251,12 @@ dist/
 ├── rts_starter-0.1.0-linux-x86_64.tar.gz.sha256  # 체크섬
 └── rts_starter-0.1.0-linux-x86_64/               # 압축 전 폴더 (내용 동일)
     ├── rts_starter     # 실행 파일 (Release, strip)
+    ├── assets/fonts/   # HUD 폰트 + OFL 라이선스 (실행 파일 옆에 있어야 함)
     ├── run.sh          # 실행 스크립트 (--software = LIBGL_ALWAYS_SOFTWARE=1, WSLg :0 자동 전환 / --keep-display)
     └── README.txt      # 버전·빌드 해시·필요 패키지·조작법 안내
 ```
 
-- 만든 뒤 번들 파일(`rts_starter`, `run.sh`, `README.txt`)을 **`~/rts/`로 복사**합니다. 바로 `~/rts/run.sh`로 실행할 수 있습니다.
+- 만든 뒤 번들 파일(`rts_starter`, `assets/`, `run.sh`, `README.txt`)을 **`~/rts/`로 복사**합니다. 바로 `~/rts/run.sh`로 실행할 수 있습니다.
   - 같은 이름의 파일만 덮어쓰고, `~/rts/`에 있는 다른 파일은 지우지 않습니다.
   - 다른 위치로 복사: `INSTALL_DIR=/원하는/경로 bash scripts/package.sh`
   - 복사 없이 `dist/`만 만들기: `INSTALL_DIR= bash scripts/package.sh`
@@ -265,7 +285,36 @@ cd rts_starter-0.1.0-linux-x86_64
   ```
 - WSL2라면 WSLg (Windows 11 또는 Windows 10 21H2 이상)
 
+## 8. 데이터 저장 (DB) 방침
+
+**현재는 DB를 사용하지 않습니다.** RTStrategy는 한 PC에서 실행하는 게임이고, 게임 상태는 실행 중 메모리(`std::vector<Unit>`)에만 있습니다. 게임을 끈 뒤 남겨야 할 데이터가 아직 없으므로, DB를 넣으면 설치·연결 설정·배포 요구사항만 늘어납니다.
+(AeroLink처럼 데이터를 계속 쌓고 여러 사용자가 웹에서 조회하는 서버 시스템과는 다릅니다.)
+
+### 저장이 필요해질 때 권장 방법
+
+| 필요해지는 기능                         | 권장 방법                                                                                                                                                                                              |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 유닛·건물 능력치 같은 게임 데이터 정의 | JSON 같은 데이터 파일 (`assets/data/units.json` 등)                                                                                                                                                  |
+| 게임 저장 / 불러오기                    | 저장 파일 하나 (JSON 또는 바이너리)                                                                                                                                                                    |
+| 사용자 설정 (해상도, 키 설정, 음량)     | 설정 파일 (`~/.config/rts/settings.json` 등)                                                                                                                                                         |
+| 리플레이                                | 플레이어가 내린 **명령만** 기록한 파일. 시뮬레이션은 같은 입력이면 항상 같은 결과가 나오므로(`Determinism_SameInputsSameResult` 테스트로 확인 중) 명령만 다시 돌리면 게임이 그대로 재현됩니다. |
+| 전적·통계를 많이 쌓고 검색             | 이때 처음으로 **SQLite** 고려 — 파일 하나짜리 DB라 서버가 필요 없고 배포 번들에 함께 넣을 수 있습니다.                                                                                          |
+| 온라인 멀티플레이·계정·랭킹           | 게임이 아니라 별도 서버 쪽에서 DB(PostgreSQL 등) 사용                                                                                                                                                  |
+
+### 순서
+
+1. 실제로 저장할 것이 생기면 **파일**로 시작합니다. 대부분의 PC 게임은 이 단계로 충분합니다.
+2. 파일로 감당하기 어려울 만큼 기록이 쌓이고 검색이 필요해지면 **SQLite**를 붙입니다.
+3. 서버형 DB는 온라인 기능을 만들 때만 필요합니다.
+
+### 지금부터 지킬 것
+
+- 게임 상태는 `src/core/`의 단순한 데이터 구조체로 유지하고, 그리기·창 관련 정보를 섞지 않습니다.
+  그래야 나중에 저장/불러오기와 리플레이를 붙이기 쉽습니다. (현재 구조가 이미 이렇게 되어 있습니다.)
+- 시뮬레이션의 결정론(같은 입력 → 같은 결과)을 깨지 않습니다. 리플레이와 이후 멀티플레이의 전제 조건입니다.
+
 # github
+
 ```
 ubuntu@ShanePark:~/.ssh$ ssh-keygen -t ed25519 -C "heroldpark@gmail.com" -f ~/.ssh/id_ed25519_rts
 ubuntu@ShanePark:~/.ssh$ cat id_ed25519_rts.pub
@@ -293,17 +342,22 @@ git remote -v
 ```
 
 # 2026-12-18
-   - 최초 프로젝트 생성
-   - Linux 배포 번들 스크립트 추가 (`bash scripts/package.sh` → `dist/rts_starter-<버전>-linux-x86_64.tar.gz`), 프로젝트 버전 0.1.0 지정
-   - `build/`, `build-release/`, `dist/` gitignore 처리
-   - README에 "7. 배포 (Linux 번들)" 섹션 추가, 파일 구조에 scripts/·CLAUDE.md·.claude/ 반영
-   - 배포 스크립트가 번들을 `~/RTStrategy/`로 복사하도록 변경 (`INSTALL_DIR`로 위치 변경 가능)
-   - 배포 파일 복사 위치를 `~/rts/`로 변경
-   - GLXBadFBConfig(MSAA 미지원 드라이버)로 창 생성 시 Segmentation fault 나던 문제 수정: MSAA 없이 자동 재실행, 그래도 실패하면 `--software` 안내 후 종료 (`RTS_NO_MSAA=1`로 MSAA 끄기 가능)
-   - MobaXterm(SSH X11 포워딩: `DISPLAY=localhost:10.0`, `LIBGL_ALWAYS_INDIRECT=1`)에서 GLXBadFBConfig로 실행 안 되던 문제 대응: `run.sh`가 WSLg `DISPLAY=:0`으로 자동 전환 (`--keep-display`로 해제)
-   - `src/main.cpp`를 모듈로 분리 (config/math_util/unit/simulation/input/render/platform), 동작 변경 없음 — `IssueMoveCommand`는 마커를 직접 설정하지 않고 bool만 반환
-   - 창 없이 도는 시뮬레이션 라이브러리 `rts_core` + 단위 테스트 `rts_tests` 14개 추가 (`ctest --test-dir build`), 배포 스크립트가 테스트 실패 시 중단
-   - 우리 타깃에만 `-Wall -Wextra -Wshadow` 경고 적용 (현재 경고 0)
-   - VS Code 설정 추가: 빌드/테스트/실행/배포 작업, F5 gdb 디버깅(`build-debug/`), `compile_commands.json` 기반 IntelliSense
-   - README에 개발 환경 요약, 단위 테스트 목록·검증 방법(코드를 일부러 망가뜨려 테스트 실패 확인) 기록
-   - `src/` 하위를 도메인 폴더로 분리: `core/`(rts_core: config·math_util·unit·simulation), `input/`, `render/`, `platform/` — include는 `src/` 기준 경로(`#include "core/unit.h"`)
+
+- 최초 프로젝트 생성
+- Linux 배포 번들 스크립트 추가 (`bash scripts/package.sh` → `dist/rts_starter-<버전>-linux-x86_64.tar.gz`), 프로젝트 버전 0.1.0 지정
+- `build/`, `build-release/`, `dist/` gitignore 처리
+- README에 "7. 배포 (Linux 번들)" 섹션 추가, 파일 구조에 scripts/·CLAUDE.md·.claude/ 반영
+- 배포 스크립트가 번들을 `~/RTStrategy/`로 복사하도록 변경 (`INSTALL_DIR`로 위치 변경 가능)
+- 배포 파일 복사 위치를 `~/rts/`로 변경
+- GLXBadFBConfig(MSAA 미지원 드라이버)로 창 생성 시 Segmentation fault 나던 문제 수정: MSAA 없이 자동 재실행, 그래도 실패하면 `--software` 안내 후 종료 (`RTS_NO_MSAA=1`로 MSAA 끄기 가능)
+- MobaXterm(SSH X11 포워딩: `DISPLAY=localhost:10.0`, `LIBGL_ALWAYS_INDIRECT=1`)에서 GLXBadFBConfig로 실행 안 되던 문제 대응: `run.sh`가 WSLg `DISPLAY=:0`으로 자동 전환 (`--keep-display`로 해제)
+- `src/main.cpp`를 모듈로 분리 (config/math_util/unit/simulation/input/render/platform), 동작 변경 없음 — `IssueMoveCommand`는 마커를 직접 설정하지 않고 bool만 반환
+- 창 없이 도는 시뮬레이션 라이브러리 `rts_core` + 단위 테스트 `rts_tests` 14개 추가 (`ctest --test-dir build`), 배포 스크립트가 테스트 실패 시 중단
+- 우리 타깃에만 `-Wall -Wextra -Wshadow` 경고 적용 (현재 경고 0)
+- VS Code 설정 추가: 빌드/테스트/실행/배포 작업, F5 gdb 디버깅(`build-debug/`), `compile_commands.json` 기반 IntelliSense
+- README에 개발 환경 요약, 단위 테스트 목록·검증 방법(코드를 일부러 망가뜨려 테스트 실패 확인) 기록
+- `src/` 하위를 도메인 폴더로 분리: `core/`(rts_core: config·math_util·unit·simulation), `input/`, `render/`, `platform/` — include는 `src/` 기준 경로(`#include "core/unit.h"`)
+- README에 "8. 데이터 저장 (DB) 방침" 추가: 현재 DB 불필요, 저장이 필요해지면 파일 → SQLite → (온라인 시) 서버 DB 순서로 도입
+- 개발 로드맵 작성: `docs/1. 개발 로드맵.md` (0.2.0 명령 시스템 ~ 1.0.0 안정화, 단계별 작업·담당 에이전트·완료 기준)
+- Cursor에서 Ctrl+클릭(정의로 이동)이 안 되던 문제: Cursor WSL 서버에 C++ 언어 확장이 없었음 → clangd 사용으로 설정(`.clangd`, `.vscode/settings.json`, 추천 확장 갱신)
+- HUD 폰트를 raylib 기본 비트맵 폰트에서 Noto Sans Regular(TTF, `assets/fonts/`)로 변경: `LoadFontEx` 32px + bilinear 필터, 로드 실패 시 기본 폰트로 대체. 빌드/배포 번들에 `assets/` 복사, 조작법 패널을 키/설명 두 열로 정렬

@@ -72,6 +72,14 @@ add_executable(rts_starter
 )
 target_link_libraries(rts_starter PRIVATE rts_core raylib rts_warnings)
 
+# 에셋(폰트 등)을 실행 파일 옆 assets/로 복사한다.
+# 게임은 GetApplicationDirectory() 기준으로 찾으므로 어느 디렉터리에서 실행해도 된다.
+add_custom_command(TARGET rts_starter POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:rts_starter>/assets
+    COMMENT "Copying assets/ next to rts_starter"
+)
+
 # ---------------------------------------------------------------------------
 # 단위 테스트: ctest --test-dir build --output-on-failure
 # ---------------------------------------------------------------------------

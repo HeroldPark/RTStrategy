@@ -3,7 +3,7 @@
 //
 //  규칙: Draw 함수는 게임 상태를 바꾸지 않는다(const로만 받음).
 //        움직이는 대상은 보간된 위치(RenderPositionOf)로 그린다.
-//        HUD 텍스트는 영어/ASCII만 (raylib 기본 폰트에 한글 글리프 없음).
+//        HUD 텍스트는 영어/ASCII만 (HUD 폰트를 ASCII 글리프만으로 만든다).
 // ============================================================================
 #pragma once
 
@@ -14,6 +14,11 @@
 
 namespace rts
 {
+
+// --- 리소스 (창 생성 뒤 LoadHudFont, CloseWindow 전에 UnloadHudFont) ---
+// 실행 파일 옆 assets/fonts/NotoSans-Regular.ttf를 불러온다. 실패하면 raylib 기본 폰트로 대체.
+void LoadHudFont();
+void UnloadHudFont();
 
 // --- 월드 공간 (BeginMode2D 안에서 호출) ---
 void DrawWorldGrid(const Camera2D& camera);

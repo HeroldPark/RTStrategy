@@ -2,6 +2,13 @@
     // IntelliSense가 CMake가 만든 컴파일 명령(include 경로, C++17)을 그대로 쓰도록
     "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
     "C_Cpp.default.cppStandard": "c++17",
+
+    // clangd (Cursor에서 사용): compile_commands.json 위치, 헤더 자동 삽입 끄기
+    "clangd.arguments": [
+        "--compile-commands-dir=${workspaceFolder}/build",
+        "--header-insertion=never",
+        "--background-index"
+    ],
     "files.associations": { "*.h": "cpp" },
     "files.exclude": { "build*/": true, "dist/": true },
     "search.exclude": { "build*/": true, "dist/": true }

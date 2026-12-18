@@ -30,6 +30,7 @@ int main(int /*argc*/, char* argv[])
     using namespace rts;
 
     InitGameWindow(argv); // 실패 시 반환하지 않음
+    LoadHudFont();        // GPU 텍스처를 만들므로 창 생성 뒤에 호출 (실패 시 기본 폰트)
 
     // ---- 게임 상태 초기화 ----
     Camera2D          camera = CreateCamera();
@@ -93,6 +94,7 @@ int main(int /*argc*/, char* argv[])
         EndDrawing();
     }
 
+    UnloadHudFont();
     CloseWindow();
     return 0;
 }

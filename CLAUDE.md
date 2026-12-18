@@ -79,7 +79,8 @@ Folders map 1:1 to harness domains. Includes are relative to `src/` (`#include "
 ## Conventions
 
 - Code comments and `README.md` are written in Korean. Match that when editing.
-- On-screen text (HUD) must stay ASCII/English: raylib's default font has no Hangul glyphs. Korean text would need `LoadFontEx` with Hangul codepoints.
+- On-screen text (HUD) must stay ASCII/English: the HUD font (`assets/fonts/NotoSans-Regular.ttf`, loaded by `LoadHudFont` in `render/`) is baked with ASCII glyphs only, and the fallback default font has no Hangul either. Korean text would need a Hangul TTF plus Hangul codepoints in `LoadFontEx`. Draw HUD text with `DrawHudText`/`MeasureHudText`, not `DrawText`.
+- Runtime assets live in `assets/`; a POST_BUILD step copies them next to the binary and `scripts/package.sh` bundles them. Load them relative to `GetApplicationDirectory()`.
 - Gameplay tuning values belong in `src/core/config.h`. The README's tuning table mirrors them, so update it when you change defaults.
 - New simulation behavior gets a test in `tests/test_simulation.cpp`. A test should fail if the behavior is removed: e.g. checking `previousPosition` needs two ticks, because after one tick it still equals the start position.
 

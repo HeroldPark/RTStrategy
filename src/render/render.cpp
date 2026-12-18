@@ -4,9 +4,75 @@
 #include "render/render.h"
 
 #include <cmath>
+#include <cstdio>
 
 namespace rts
 {
+
+namespace
+{
+// HUD 폰트 상태 (프레젠테이션 리소스라 시뮬레이션 상태와 무관)
+constexpr const char* kHudFontRelPath = "assets/fonts/NotoSans-Regular.ttf";
+constexpr int         kHudFontBaseSize = 32;   // 아틀라스 래스터화 크기: 실제 표시(15~18px)보다 크게 만들어 축소해 그린다
+constexpr float       kHudTextSpacing  = 0.0f; // 자간 (TTF는 자체 advance가 있어 0이 자연스럽다)
+
+Font g_hudFont{};
+bool g_hudFontLoaded = false;
+
+Font HudFont()
+{
+    return g_hudFontLoaded ? g_hudFont : GetFontDefault();
+}
+
+// 기본 폰트는 비트맵이라 자간 1이 필요하고, TTF는 0이 자연스럽다.
+float HudSpacing(float fontSize)
+{
+    return g_hudFontLoaded ? kHudTextSpacing : fontSize / 10.0f;
+}
+
+void DrawHudText(const char* text, int x, int y, float fontSize, Color color)
+{
+    DrawTextEx(HudFont(), text, Vector2{ static_cast<float>(x), static_cast<float>(y) },
+               fontSize, HudSpacing(fontSize), color);
+}
+
+int MeasureHudText(const char* text, float fontSize)
+{
+    return static_cast<int>(std::ceil(MeasureTextEx(HudFont(), text, fontSize, HudSpacing(fontSize)).x));
+}
+} // namespace
+
+void LoadHudFont()
+{
+    // 작업 디렉터리와 무관하게 실행 파일 위치 기준으로 찾는다.
+    const char* path = TextFormat("%s%s", GetApplicationDirectory(), kHudFontRelPath);
+    if (!FileExists(path))
+    {
+        std::fprintf(stderr, "[rts_starter] HUD font not found: %s - using default font\n", path);
+        return;
+    }
+
+    // codepoints = nullptr, count = 0 -> ASCII 95자(32~126)만 아틀라스에 굽는다.
+    g_hudFont = LoadFontEx(path, kHudFontBaseSize, nullptr, 0);
+    if (!IsFontValid(g_hudFont))
+    {
+        std::fprintf(stderr, "[rts_starter] HUD font load failed: %s - using default font\n", path);
+        return;
+    }
+
+    SetTextureFilter(g_hudFont.texture, TEXTURE_FILTER_BILINEAR); // 축소 시 계단 현상 완화
+    g_hudFontLoaded = true;
+}
+
+void UnloadHudFont()
+{
+    if (g_hudFontLoaded)
+    {
+        UnloadFont(g_hudFont);
+        g_hudFont       = Font{};
+        g_hudFontLoaded = false;
+    }
+}
 
 // 월드 격자: 현재 화면에 보이는 범위만 계산해 선을 그린다.
 void DrawWorldGrid(const Camera2D& camera)
@@ -104,8 +170,8 @@ void DrawSelectionBoxOverlay(const SelectionInput& input)
 }
 
 // 화면 HUD: FPS, Tick, 선택 수, 조작법
-// 참고: raylib 기본 폰트에는 한글 글리프가 없어서 HUD 텍스트는 영어로 표시한다.
-//       (한글 HUD가 필요하면 TTF를 LoadFontEx로 불러 한글 코드포인트를 등록해 사용)
+// 참고: HUD 폰트는 ASCII 글리프만 굽기 때문에 HUD 텍스트는 영어로 표시한다.
+//       (한글 HUD가 필요하면 한글 TTF를 쓰고 LoadFontEx에 한글 코드포인트를 넘겨야 한다)
 void DrawHud(const std::vector<Unit>& units, const Camera2D& camera, int tickCount)
 {
     int selectedCount = 0;
@@ -122,7 +188,7 @@ void DrawHud(const std::vector<Unit>& units, const Camera2D& camera, int tickCou
                                         GetFPS(), tickCount, selectedCount,
                                         static_cast<int>(units.size()), camera.zoom);
 
-    const int statusWidth = MeasureText(statusText, 16);
+    const int statusWidth = MeasureHudText(statusText, 16);
     const Rectangle statusPanel{
         static_cast<float>(kMargin),
         static_cast<float>(kMargin),
@@ -132,26 +198,34 @@ void DrawHud(const std::vector<Unit>& units, const Camera2D& camera, int tickCou
 
     DrawRectangleRec(statusPanel, Fade(BLACK, 0.55f));
     DrawRectangleLinesEx(statusPanel, 1.0f, Fade(RAYWHITE, 0.20f));
-    DrawText("RAYLIB RTS STARTER", kMargin + kPadding, kMargin + 10, 18, GOLD);
-    DrawText(statusText, kMargin + kPadding, kMargin + 38, 16, RAYWHITE);
+    DrawHudText("RAYLIB RTS STARTER", kMargin + kPadding, kMargin + 10, 18, GOLD);
+    DrawHudText(statusText, kMargin + kPadding, kMargin + 38, 16, RAYWHITE);
 
     // ---------------- 좌측 하단: 조작법 패널 ----------------
-    const char* helpLines[] = {
-        "[LMB] Click / Drag  : select units   (Shift: add / toggle)",
-        "[RMB]               : move selected units",
-        "[WASD / Arrow Keys] : pan camera",
-        "[Mouse Wheel]       : zoom in / out      [Esc] : quit",
+    // 비례폭 폰트라 공백으로 열을 맞출 수 없다 -> 키 / 설명 두 열로 나눠 그린다.
+    struct HelpLine { const char* key; const char* action; };
+    const HelpLine helpLines[] = {
+        { "[LMB] Click / Drag",    "Select units   (Shift: add / toggle)" },
+        { "[RMB]",                 "Move selected units" },
+        { "[WASD / Arrow Keys]",   "Pan camera" },
+        { "[Mouse Wheel]",         "Zoom in / out" },
+        { "[Esc]",                 "Quit" },
     };
-    constexpr int kHelpLineCount  = static_cast<int>(sizeof(helpLines) / sizeof(helpLines[0]));
-    constexpr int kHelpFontSize   = 15;
-    constexpr int kHelpLineHeight = 22;
+    constexpr int   kHelpLineCount  = static_cast<int>(sizeof(helpLines) / sizeof(helpLines[0]));
+    constexpr float kHelpFontSize   = 15.0f;
+    constexpr int   kHelpLineHeight = 22;
+    constexpr int   kHelpColumnGap  = 18;
 
-    int helpTextWidth = 0;
-    for (int i = 0; i < kHelpLineCount; ++i)
+    int keyColumnWidth    = 0;
+    int actionColumnWidth = 0;
+    for (const HelpLine& line : helpLines)
     {
-        const int w = MeasureText(helpLines[i], kHelpFontSize);
-        if (w > helpTextWidth) helpTextWidth = w;
+        const int kw = MeasureHudText(line.key, kHelpFontSize);
+        const int aw = MeasureHudText(line.action, kHelpFontSize);
+        if (kw > keyColumnWidth)    keyColumnWidth = kw;
+        if (aw > actionColumnWidth) actionColumnWidth = aw;
     }
+    const int helpTextWidth = keyColumnWidth + kHelpColumnGap + actionColumnWidth;
 
     const float helpPanelHeight = 34.0f + kHelpLineCount * kHelpLineHeight + 8.0f;
     const Rectangle helpPanel{
@@ -164,14 +238,16 @@ void DrawHud(const std::vector<Unit>& units, const Camera2D& camera, int tickCou
     DrawRectangleRec(helpPanel, Fade(BLACK, 0.55f));
     DrawRectangleLinesEx(helpPanel, 1.0f, Fade(RAYWHITE, 0.20f));
 
-    const int helpX = static_cast<int>(helpPanel.x) + kPadding;
-    int       helpY = static_cast<int>(helpPanel.y) + 9;
+    const int helpX   = static_cast<int>(helpPanel.x) + kPadding;
+    const int actionX = helpX + keyColumnWidth + kHelpColumnGap;
+    int       helpY   = static_cast<int>(helpPanel.y) + 9;
 
-    DrawText("CONTROLS", helpX, helpY, 16, GOLD);
+    DrawHudText("CONTROLS", helpX, helpY, 16, GOLD);
     helpY += 24;
-    for (int i = 0; i < kHelpLineCount; ++i)
+    for (const HelpLine& line : helpLines)
     {
-        DrawText(helpLines[i], helpX, helpY, kHelpFontSize, RAYWHITE);
+        DrawHudText(line.key, helpX, helpY, kHelpFontSize, Color{ 200, 210, 230, 255 });
+        DrawHudText(line.action, actionX, helpY, kHelpFontSize, RAYWHITE);
         helpY += kHelpLineHeight;
     }
 }
