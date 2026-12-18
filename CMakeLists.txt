@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(rts_starter LANGUAGES C CXX)
+project(rts_starter VERSION 0.1.0 LANGUAGES C CXX)
 
 # ---------------------------------------------------------------------------
 # C++17
@@ -8,6 +8,11 @@ project(rts_starter LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# VS Code IntelliSense(clangd/cpptools)용 build/compile_commands.json 생성
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(RTS_BUILD_TESTS "rts_tests 단위 테스트 빌드" ON)
 
 # 빌드 타입을 지정하지 않았으면 Release를 기본값으로 사용한다.
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -41,10 +46,38 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(raylib)
 
 # ---------------------------------------------------------------------------
-# 실행 타깃: rts_starter
+# 컴파일 경고: 우리 타깃에만 적용 (raylib/GLFW에는 퍼뜨리지 않는다)
+# ---------------------------------------------------------------------------
+add_library(rts_warnings INTERFACE)
+target_compile_options(rts_warnings INTERFACE -Wall -Wextra -Wshadow)
+
+# ---------------------------------------------------------------------------
+# rts_core: 창 없이 동작하는 게임 시뮬레이션 (테스트에서 그대로 링크)
+#   - raylib는 Vector2/Color 타입 때문에 링크하지만 창/입력 API는 쓰지 않는다
+# ---------------------------------------------------------------------------
+add_library(rts_core STATIC
+    src/core/simulation.cpp
+)
+target_include_directories(rts_core PUBLIC src)   # #include "core/unit.h" 처럼 src/ 기준 경로로 포함
+target_link_libraries(rts_core PUBLIC raylib PRIVATE rts_warnings)
+
+# ---------------------------------------------------------------------------
+# 실행 타깃: rts_starter (소스는 GLOB 대신 명시 나열 — 파일 추가 시 여기에 적는다)
 # ---------------------------------------------------------------------------
 add_executable(rts_starter
     src/main.cpp
+    src/input/input.cpp
+    src/render/render.cpp
+    src/platform/platform.cpp
 )
+target_link_libraries(rts_starter PRIVATE rts_core raylib rts_warnings)
 
-target_link_libraries(rts_starter PRIVATE raylib)
+# ---------------------------------------------------------------------------
+# 단위 테스트: ctest --test-dir build --output-on-failure
+# ---------------------------------------------------------------------------
+if(RTS_BUILD_TESTS)
+    enable_testing()
+    add_executable(rts_tests tests/test_simulation.cpp)
+    target_link_libraries(rts_tests PRIVATE rts_core rts_warnings)
+    add_test(NAME rts_tests COMMAND rts_tests)
+endif()

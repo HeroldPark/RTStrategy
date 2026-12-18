@@ -8,14 +8,42 @@ WSL2 Ubuntu + CMake 환경에서 바로 빌드·실행할 수 있습니다.
 - `Camera2D`: WASD·방향키 이동, 마우스 휠 줌(커서 아래 좌표 고정)
 - 화면 HUD: FPS, 시뮬레이션 Tick 카운트, 선택된 유닛 수, 조작법 안내
 
+**개발 환경**
+
+- 역할별 모듈 구조(`src/`): 시뮬레이션은 창 없이 동작하는 `rts_core` 라이브러리로 분리
+- 단위 테스트 14개(`ctest`), 배포 스크립트는 테스트 실패 시 중단
+- 컴파일 경고 `-Wall -Wextra -Wshadow`를 우리 코드에만 적용 (현재 경고 0, raylib 내부 경고는 제외)
+- VS Code: `Ctrl+Shift+B` 빌드, `F5` gdb 디버깅, `compile_commands.json` 기반 IntelliSense
+- 배포: `bash scripts/package.sh` → `dist/*.tar.gz` + `~/rts/` 복사 (MobaXterm 환경도 `run.sh`가 처리)
+- Claude Code 하네스(`CLAUDE.md`, `.claude/`): 시뮬레이션·입력/카메라·렌더링·빌드·문서 전문 에이전트
+
 ## 파일 구조
 
 ```text
 RTStrategy/
-├── CMakeLists.txt      # C++17, FetchContent로 raylib 5.5 내려받기, rts_starter 타깃
+├── CMakeLists.txt      # C++17, FetchContent로 raylib 5.5 내려받기, rts_starter 타깃 (버전 지정)
 ├── README.md
-└── src/
-    └── main.cpp        # 시뮬레이션 루프, 입력, 선택/이동 명령, 렌더링, HUD
+├── CLAUDE.md           # Claude Code용 프로젝트 안내 + 개발 하네스 설명
+├── .claude/            # Claude Code 하네스 (전문 에이전트/스킬)
+├── .vscode/            # VS Code 빌드/테스트 작업, F5 디버깅(gdb), IntelliSense 설정
+├── scripts/
+│   └── package.sh      # 테스트 → Linux 배포 번들 생성 → ~/rts로 복사
+├── src/                # include는 src/ 기준 경로: #include "core/unit.h"
+│   ├── core/           # ── rts_core 라이브러리 (창/입력/시간 API 사용 금지 → 테스트에서 창 없이 실행)
+│   │   ├── config.h        # 튜닝 상수 (FIXED_DT, 유닛/카메라/입력 값)
+│   │   ├── math_util.h     # Vec2Sub, LengthSq, LerpVec2, ClampF, MakeRectFromPoints
+│   │   ├── unit.h          # Unit 구조체, RenderPositionOf (렌더 보간)
+│   │   └── simulation.*    # CreateInitialUnits, SimulateTick, IssueMoveCommand
+│   ├── input/
+│   │   └── input.*         # 카메라 이동/줌, 클릭·드래그 선택, 우클릭 이동 명령
+│   ├── render/
+│   │   └── render.*        # 격자, 유닛, 마커, 선택 박스, HUD
+│   ├── platform/
+│   │   └── platform.*      # 창 생성 (MSAA 미지원 재시도, 실패 안내)
+│   └── main.cpp        # 메인 루프 (accumulator 패턴), 호출 순서만
+└── tests/
+    ├── test_framework.h   # 외부 의존성 없는 최소 TEST/CHECK 매크로
+    └── test_simulation.cpp # 시뮬레이션 단위 테스트 (이동, separation, 대형, 결정론)
 ```
 
 ## 1. 필수 패키지 설치 (WSL2 Ubuntu)
@@ -50,6 +78,57 @@ cmake -B build && cmake --build build -j && ./build/rts_starter
   cmake --build build -j && ./build/rts_starter
   ```
 - 빌드 산출물을 모두 지우려면 `rm -rf build` 후 다시 빌드하세요.
+- 컴파일 경고(`-Wall -Wextra -Wshadow`)는 우리 코드에만 켜져 있습니다. 새 경고가 나오면 고치고 넘어가세요.
+
+### 단위 테스트
+
+시뮬레이션(`rts_core`)은 창 없이 동작하므로 테스트가 창을 띄우지 않습니다.
+
+```bash
+cmake --build build -j && ctest --test-dir build --output-on-failure   # 전체
+./build/rts_tests                     # 결과를 테스트별로 보기
+./build/rts_tests Separation          # 이름에 "Separation"이 들어간 테스트만
+```
+
+| 테스트 | 확인하는 것 |
+| --- | --- |
+| `InitialUnits_CountIdsAndNoOverlap` | 초기 8기, id 1~8, 서로 겹치지 않음 |
+| `InitialUnits_StayStillWithoutCommands` | 명령이 없으면 100틱 동안 움직이지 않음 |
+| `Move_ReachesTargetAndStops` | 목표 도착 후 정지, 도착 후에도 `hasTarget` 유지 |
+| `Move_SpeedPerTickIsUnitSpeed` | 한 틱 이동량 = `UNIT_SPEED * FIXED_DT` |
+| `Move_DoesNotOvershootTarget` | 한 틱 이동량보다 가까운 목표에 정확히 멈춤 |
+| `Tick_SavesPreviousPositionBeforeMoving` | 매 틱 `previousPosition` 갱신 (렌더 보간 계약), 2틱 이상 확인 |
+| `Separation_PushesOverlappingUnitsApart` | 겹친 두 유닛이 대칭으로 밀려나고 거리가 줄지 않음 |
+| `Separation_HandlesIdenticalPositions` | 완전히 같은 좌표에서도 NaN 없이 분리 |
+| `Speed_IsClampedToUnitMaxSpeed` | separation이 더해져도 틱당 이동량 ≤ `UNIT_MAX_SPEED * FIXED_DT` |
+| `MoveCommand_NoSelectionDoesNothing` | 선택이 없으면 `false`, 목표 변경 없음 |
+| `MoveCommand_OnlySelectedUnitsGetTargets` | 선택된 유닛만 목표를 받음 |
+| `MoveCommand_FormationCenteredAndSpaced` | 대형 중심 = 클릭 지점, 슬롯 간격 ≥ `FORMATION_SPACING` |
+| `MoveCommand_GroupArrivesWithoutOverlap` | 8기 그룹 이동 10초 후 모두 슬롯 도착, 겹침 없음 |
+| `Determinism_SameInputsSameResult` | 같은 명령 → 비트 단위로 같은 위치 |
+
+- 테스트가 실제로 버그를 잡는지 시뮬레이션 코드를 일부러 망가뜨려 확인했습니다
+  (`previousPosition` 저장 제거, 오버슈트 보정 제거, separation 한쪽만 적용, 속도 제한 약화 → 모두 실패로 검출).
+  새 테스트를 쓸 때도 의심되면 같은 방법으로 확인하세요. 예: 이전 틱 값 검사는 첫 틱만 보면 초기값과 같아 저장 누락을 못 잡으므로 2틱 이상 돌립니다.
+- 테스트는 `tests/test_simulation.cpp`에 `TEST(이름) { CHECK(...); CHECK_NEAR(a, b, eps); }` 형식으로 추가합니다.
+- 결정론 테스트(`Determinism_SameInputsSameResult`)는 같은 명령을 두 번 돌려 위치가 비트 단위로 같은지 확인합니다.
+  시뮬레이션에 `GetFrameTime()`/`GetRandomValue()` 같은 걸 넣으면 이 테스트가 깨집니다.
+- `scripts/package.sh`도 배포 전에 테스트를 돌리고, 실패하면 배포를 중단합니다.
+
+### VS Code
+
+`.vscode/`에 설정이 들어 있습니다 (C/C++ 확장 `ms-vscode.cpptools` 필요).
+
+| 동작 | 방법 |
+| --- | --- |
+| 빌드 | `Ctrl+Shift+B` (`build` 작업) |
+| 테스트 | 명령 팔레트 → `Tasks: Run Test Task` |
+| 실행 / 배포 | 명령 팔레트 → `Tasks: Run Task` → `run` / `package` |
+| 디버깅 | `F5` → `rts_starter (Debug)` 또는 `rts_tests (Debug)` (gdb) |
+
+- 디버깅은 별도 `build-debug/`에 Debug 빌드를 만들어 씁니다. 처음 한 번은 raylib를 다시 받아 빌드하느라 1~2분 걸립니다.
+- 디버그 실행과 `run` 작업은 `DISPLAY=:0`, `LIBGL_ALWAYS_INDIRECT` 해제 상태로 띄웁니다 (MobaXterm 환경 변수가 섞여도 WSLg 창으로 뜸).
+- IntelliSense는 `build/compile_commands.json`을 읽습니다. 처음 한 번 `build` 작업을 돌려야 raylib 헤더를 찾습니다.
 
 ### WSLg에서 OpenGL 드라이버 오류가 날 때
 
@@ -77,34 +156,36 @@ LIBGL_ALWAYS_SOFTWARE=1 ./build/rts_starter
 > HUD 텍스트는 raylib 기본 폰트에 한글 글리프가 없어서 영어로 표시합니다.
 > (한글 HUD가 필요하면 TTF 파일을 `LoadFontEx`로 불러 한글 코드포인트를 등록하면 됩니다.)
 
-## 4. 코드 읽기 가이드 (`src/main.cpp`)
+## 4. 코드 읽기 가이드 (`src/`)
 
-1. **상수/설정** — 파일 맨 위에 `FIXED_DT = 1.0f / 20.0f`, 유닛 속도, separation 강도,
+1. **상수/설정** (`core/config.h`) — `FIXED_DT = 1.0f / 20.0f`, 유닛 속도, separation 강도,
    카메라 줌 범위 등 튜닝 값이 모여 있습니다.
-2. **`Unit` 구조체** — `id`와 `generation` 필드는 실무 RTS에서 쓰는
+2. **`Unit` 구조체** (`core/unit.h`) — `id`와 `generation` 필드는 실무 RTS에서 쓰는
    "(인덱스 + 세대) 핸들" 패턴을 엿보기 위한 것입니다. `std::vector`가 재할당되거나
    슬롯이 재사용될 때 인덱스만 들고 있으면 다른 유닛을 가리킬 수 있으므로,
    `UnitHandle { index, generation }`을 저장해 두고 `generation`이 달라지면 무효로
    처리하는 방식입니다. 이 스타터는 단순히 `std::vector<Unit>`을 그대로 순회하되
    필드만 미리 준비해 두었습니다.
-3. **accumulator 패턴** — `main()`에서 프레임 시간을 `accumulator`에 쌓고
+3. **accumulator 패턴** (`main.cpp`) — `main()`에서 프레임 시간을 `accumulator`에 쌓고
    `FIXED_DT`(0.05초)만큼 차면 `SimulateTick()`을 한 번 실행합니다.
    렌더링이 60fps든 144fps든 시뮬레이션은 항상 20Hz로 동일하게 돌아갑니다.
    남은 `accumulator / FIXED_DT` 값(alpha)으로 이전 틱과 현재 틱 사이를 보간해
    유닛을 그리기 때문에 20Hz 시뮬레이션도 화면에서는 부드럽게 움직입니다.
-4. **좌표 변환** — 마우스 화면 좌표는 모두 `GetScreenToWorld2D(mouse, camera)`로
+4. **좌표 변환** (`input/input.cpp`) — 마우스 화면 좌표는 모두 `GetScreenToWorld2D(mouse, camera)`로
    월드 좌표로 바꿉니다. 단일 클릭 판정, 드래그 박스의 시작/끝 모서리, 우클릭 이동
    지점, 줌 시 커서 기준 target 보정이 모두 이 함수를 사용하므로 카메라의
    `offset`·`target`·`zoom`이 정확히 반영됩니다.
-5. **separation steering** — `SimulateTick()`에서 모든 유닛 쌍을 검사해
+5. **separation steering** (`core/simulation.cpp`) — `SimulateTick()`에서 모든 유닛 쌍을 검사해
    두 반지름 + 여유(`SEPARATION_MARGIN`) 안에 들어오면 겹친 비율에 비례해
    서로 반대 방향으로 밀어냅니다. 이동 명령이 있는 유닛은 목표 방향 속도에 이 힘이
    더해지고, 속도는 `UNIT_MAX_SPEED`로 제한됩니다.
-6. **대형(formation) 이동** — 우클릭 시 선택 유닛들이 한 점에 몰리지 않도록
+6. **대형(formation) 이동** (`core/simulation.cpp`의 `IssueMoveCommand`) — 우클릭 시 선택 유닛들이 한 점에 몰리지 않도록
    클릭 지점을 중심으로 격자 슬롯을 나눠 목표를 배분합니다.
    도착한 유닛은 `hasTarget`을 유지하므로 다른 유닛에 밀려나도 제자리 슬롯으로 돌아옵니다.
+   도착 지점 마커는 화면 표시용이라 `input/input.cpp`가 명령이 실제로 내려졌을 때만 설정합니다.
+7. **창 생성** (`platform/platform.cpp`) — MSAA 미지원 드라이버면 MSAA 없이 자동 재실행, 그래도 실패하면 안내 후 종료합니다.
 
-## 5. 튜닝 포인트 (`src/main.cpp` 상단 상수)
+## 5. 튜닝 포인트 (`src/core/config.h`)
 
 | 상수                                      | 기본값                  | 의미                             |
 | ----------------------------------------- | ----------------------- | -------------------------------- |
@@ -122,8 +203,107 @@ LIBGL_ALWAYS_SOFTWARE=1 ./build/rts_starter
 - `RandR headers not found` / `Xinerama headers not found` / `X Shape headers not found` 등
   configure 오류 → 위 필수 패키지 명령으로 X11 개발 패키지를 설치하세요.
 - `Unable to locate package libgl1-dev` → 최신 Ubuntu에서는 `libgl-dev`를 사용하세요.
+- **MobaXterm 등 SSH X11 포워딩 터미널에서 `GLX: Failed to create context: GLXBadFBConfig`** →
+  이런 터미널은 `DISPLAY=localhost:10.0`, `LIBGL_ALWAYS_INDIRECT=1`을 설정합니다. 간접 GLX는 raylib가 요구하는
+  OpenGL 3.3 core 컨텍스트를 만들 수 없어 실패합니다(`--software`, MSAA 끄기로도 해결되지 않음).
+  배포 번들의 `run.sh`는 WSLg 디스플레이(`/tmp/.X11-unix/X0`)가 있으면 자동으로 `DISPLAY=:0`으로 바꾸고
+  `LIBGL_ALWAYS_INDIRECT`를 해제합니다 → 창은 MobaXterm 안이 아니라 Windows 바탕화면에 WSLg 창으로 뜹니다.
+  개발 빌드는 `DISPLAY=:0 LIBGL_ALWAYS_INDIRECT= ./build/rts_starter`로 실행하세요. (VS Code 터미널은 기본이 `:0`이라 문제없음)
+- `GLXBadFBConfig`가 GPU 드라이버의 4x MSAA 미지원 때문인 경우도 있습니다.
+  프로그램이 자동으로 MSAA를 끄고 다시 실행합니다(`Window creation failed with MSAA x4 - restarting without MSAA` 메시지).
+  처음부터 MSAA 없이 실행하려면 `RTS_NO_MSAA=1 ./build/rts_starter`.
+  (raylib 5.5는 창 생성 실패 시 내부에서 Segmentation fault가 나므로, 창 생성 구간에만 SIGSEGV 핸들러를 걸어 재실행합니다.)
 - 실행 시 OpenGL/GLX 오류 또는 빈 창 → `LIBGL_ALWAYS_SOFTWARE=1 ./build/rts_starter`
 - 첫 빌드가 오래 걸림 → 정상입니다. raylib 소스 전체를 함께 컴파일하는 첫 빌드만 오래 걸립니다.
 
+## 7. 배포 (Linux 번들)
+
+`RTStrategy/` 폴더에서:
+
+```bash
+bash scripts/package.sh
+```
+
+결과물:
+
+```text
+dist/
+├── rts_starter-0.1.0-linux-x86_64.tar.gz         # 배포 파일
+├── rts_starter-0.1.0-linux-x86_64.tar.gz.sha256  # 체크섬
+└── rts_starter-0.1.0-linux-x86_64/               # 압축 전 폴더 (내용 동일)
+    ├── rts_starter     # 실행 파일 (Release, strip)
+    ├── run.sh          # 실행 스크립트 (--software = LIBGL_ALWAYS_SOFTWARE=1, WSLg :0 자동 전환 / --keep-display)
+    └── README.txt      # 버전·빌드 해시·필요 패키지·조작법 안내
+```
+
+- 만든 뒤 번들 파일(`rts_starter`, `run.sh`, `README.txt`)을 **`~/rts/`로 복사**합니다. 바로 `~/rts/run.sh`로 실행할 수 있습니다.
+  - 같은 이름의 파일만 덮어쓰고, `~/rts/`에 있는 다른 파일은 지우지 않습니다.
+  - 다른 위치로 복사: `INSTALL_DIR=/원하는/경로 bash scripts/package.sh`
+  - 복사 없이 `dist/`만 만들기: `INSTALL_DIR= bash scripts/package.sh`
+- 개발용 `build/`와 별도로 `build-release/`에 Release 빌드를 만듭니다. 개발 빌드에는 영향이 없습니다.
+- raylib는 정적 링크, `libstdc++`/`libgcc`도 `-static-libstdc++ -static-libgcc`로 실행 파일에 포함합니다.
+- **버전**은 `CMakeLists.txt`의 `project(rts_starter VERSION 0.1.0 ...)` 값을 씁니다. 새 버전을 배포할 때는 이 숫자만 올리면 파일 이름에 반영됩니다.
+  `README.txt`의 빌드 해시는 마지막 git 커밋 기준이므로, 배포 전에 커밋해 두는 것이 좋습니다.
+- `build-release/`, `dist/`는 `.gitignore`에 들어 있어 커밋되지 않습니다.
+
+### 받는 PC에서 실행
+
+```bash
+tar xzf rts_starter-0.1.0-linux-x86_64.tar.gz
+cd rts_starter-0.1.0-linux-x86_64
+./run.sh                # 창이 안 뜨거나 OpenGL/GLX 오류가 나면: ./run.sh --software
+```
+
+필요 조건:
+
+- **glibc 2.38 이상** (빌드한 환경 기준 — Ubuntu 24.04 이상). glibc는 동적 링크라 빌드 머신보다 오래된 배포판에서는 실행되지 않습니다.
+  구형 배포판을 지원하려면 오래된 Ubuntu 컨테이너 안에서 `scripts/package.sh`를 실행해 빌드해야 합니다.
+- OpenGL/X11 런타임 라이브러리 (GLFW가 실행 시 동적으로 불러옵니다):
+
+  ```bash
+  sudo apt install -y libgl1 libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6
+  ```
+- WSL2라면 WSLg (Windows 11 또는 Windows 10 21H2 이상)
+
+# github
+```
+ubuntu@ShanePark:~/.ssh$ ssh-keygen -t ed25519 -C "heroldpark@gmail.com" -f ~/.ssh/id_ed25519_rts
+ubuntu@ShanePark:~/.ssh$ cat id_ed25519_rts.pub
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILqzaI98mQAKppSgY72sKrkbemA2HBMeH3BY0Obm01iV heroldpark@gmail.com
+
+=> https://github.com/HeroldPark/RTStrategy/settings/keys 에서 등록
+
+1. GitHub 로그인 → 우측 상단 프로필 클릭 → Settings
+2. 좌측 메뉴 SSH and GPG keys 선택 → New SSH key 클릭
+3. Title에 식별용 이름(예: RTStrategy-Key) 입력
+4. Key에 복사한 id_ed25519_rts.pub 내용 붙여넣기 후 Add SSH key 클릭
+
+ubuntu@ShanePark:~/.ssh$ cat config
+.......
+Host git-rts
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/id_ed25519_rts
+    IdentitiesOnly yes
+.......
+
+git remote add origin git@git-rts:HeroldPark/RTStrategy.git
+git remote -v
+
+```
+
 # 2026-12-18
    - 최초 프로젝트 생성
+   - Linux 배포 번들 스크립트 추가 (`bash scripts/package.sh` → `dist/rts_starter-<버전>-linux-x86_64.tar.gz`), 프로젝트 버전 0.1.0 지정
+   - `build/`, `build-release/`, `dist/` gitignore 처리
+   - README에 "7. 배포 (Linux 번들)" 섹션 추가, 파일 구조에 scripts/·CLAUDE.md·.claude/ 반영
+   - 배포 스크립트가 번들을 `~/RTStrategy/`로 복사하도록 변경 (`INSTALL_DIR`로 위치 변경 가능)
+   - 배포 파일 복사 위치를 `~/rts/`로 변경
+   - GLXBadFBConfig(MSAA 미지원 드라이버)로 창 생성 시 Segmentation fault 나던 문제 수정: MSAA 없이 자동 재실행, 그래도 실패하면 `--software` 안내 후 종료 (`RTS_NO_MSAA=1`로 MSAA 끄기 가능)
+   - MobaXterm(SSH X11 포워딩: `DISPLAY=localhost:10.0`, `LIBGL_ALWAYS_INDIRECT=1`)에서 GLXBadFBConfig로 실행 안 되던 문제 대응: `run.sh`가 WSLg `DISPLAY=:0`으로 자동 전환 (`--keep-display`로 해제)
+   - `src/main.cpp`를 모듈로 분리 (config/math_util/unit/simulation/input/render/platform), 동작 변경 없음 — `IssueMoveCommand`는 마커를 직접 설정하지 않고 bool만 반환
+   - 창 없이 도는 시뮬레이션 라이브러리 `rts_core` + 단위 테스트 `rts_tests` 14개 추가 (`ctest --test-dir build`), 배포 스크립트가 테스트 실패 시 중단
+   - 우리 타깃에만 `-Wall -Wextra -Wshadow` 경고 적용 (현재 경고 0)
+   - VS Code 설정 추가: 빌드/테스트/실행/배포 작업, F5 gdb 디버깅(`build-debug/`), `compile_commands.json` 기반 IntelliSense
+   - README에 개발 환경 요약, 단위 테스트 목록·검증 방법(코드를 일부러 망가뜨려 테스트 실패 확인) 기록
+   - `src/` 하위를 도메인 폴더로 분리: `core/`(rts_core: config·math_util·unit·simulation), `input/`, `render/`, `platform/` — include는 `src/` 기준 경로(`#include "core/unit.h"`)

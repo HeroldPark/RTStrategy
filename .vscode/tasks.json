@@ -1,0 +1,41 @@
+{
+    // RTStrategy 빌드/테스트/실행 작업 (Ctrl+Shift+B = 기본 빌드)
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build",
+            "type": "shell",
+            "command": "cmake -B build && cmake --build build -j",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "test",
+            "type": "shell",
+            "command": "cmake --build build -j && ctest --test-dir build --output-on-failure",
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "run",
+            "type": "shell",
+            "command": "cmake --build build -j && ./build/rts_starter",
+            "options": { "env": { "DISPLAY": ":0", "LIBGL_ALWAYS_INDIRECT": "" } },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            // 디버그 빌드는 별도 디렉터리(build-debug/). 처음 한 번은 raylib를 받아 빌드하느라 1~2분 걸린다.
+            "label": "build-debug",
+            "type": "shell",
+            "command": "cmake -B build-debug -DCMAKE_BUILD_TYPE=Debug && cmake --build build-debug -j",
+            "group": "build",
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "package",
+            "type": "shell",
+            "command": "bash scripts/package.sh",
+            "problemMatcher": []
+        }
+    ]
+}
