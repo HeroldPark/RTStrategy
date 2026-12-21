@@ -1,9 +1,10 @@
 {
-    // Cursor: clangd(정의로 이동/자동완성) + cppdebug(F5 gdb 디버깅)
+    // Cursor: clangd(정의로 이동/자동완성) + cppdebug(F5 gdb 디버깅) + cmake(CMakeLists.txt 문법 색상)
     // VS Code: clangd 대신 ms-vscode.cpptools를 써도 된다 (둘 다 켜면 충돌하므로 하나만)
     "recommendations": [
         "llvm-vs-code-extensions.vscode-clangd",
-        "kylinideteam.cppdebug"
+        "kylinideteam.cppdebug",
+        "twxs.cmake"
     ],
     "unwantedRecommendations": []
 }

@@ -10,6 +10,6 @@
         "--background-index"
     ],
     "files.associations": { "*.h": "cpp" },
-    "files.exclude": { "build*/": true, "dist/": true },
+    "files.exclude": { "build-*/": true, "dist/": true },
     "search.exclude": { "build*/": true, "dist/": true }
 }
