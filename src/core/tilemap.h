@@ -53,7 +53,7 @@ TileMap MakeTileMap(int width, int height);
 // 반지름 radius의 원이 통행 불가 타일과 겹치지 않는지
 bool CircleClear(const TileMap& map, Vector2 center, float radius);
 
-// 반지름 radius의 원이 a에서 b까지 직선으로 갈 수 있는지 (시작점은 검사하지 않는다)
+// 반지름 radius의 원이 a에서 b까지 직선으로 갈 수 있는지 (선분이 지나는 타일과의 거리로 판정)
 bool LineClear(const TileMap& map, Vector2 a, Vector2 b, float radius);
 
 // position이 막혀 있으면 가장 가까운 통행 가능 타일의 중심

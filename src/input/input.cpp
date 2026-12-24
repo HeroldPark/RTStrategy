@@ -224,7 +224,7 @@ void UpdateControlGroups(const World& world, Camera2D& camera, InputState& state
 void StartPlacing(const World& world, InputState& state, UnitKind kind)
 {
     if (OwnedSelection(world, state.selection).workers.empty()) return;
-    if (world.minerals[TEAM_PLAYER] < StatsOf(kind).cost) { Say(state, "Not enough minerals"); return; }
+    if (world.minerals[TEAM_PLAYER] < StatsOf(kind).cost) { Say(state, "광물이 부족합니다"); return; }
     state.mode    = InputMode::Place;
     state.placing = kind;
 }
