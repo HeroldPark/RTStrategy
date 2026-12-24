@@ -455,7 +455,7 @@ void UpdateGameInput(World& world, Camera2D& camera, InputState& state, float al
         }
     }
 
-    // --- 왼쪽 버튼: 버튼 -> 미니맵 -> 모드별 동작 -> 드래그 선택 ---
+    // --- 왼쪽 버튼: 버튼 -> 공격 이동 -> 미니맵 -> 배치 -> 드래그 선택 ---
     const bool hasMap      = world.map.Enabled();
     const bool overMinimap = hasMap && CheckCollisionPointRec(mouse, MinimapRect(world.map));
     const std::vector<UiButton> buttons =
@@ -471,18 +471,20 @@ void UpdateGameInput(World& world, Camera2D& camera, InputState& state, float al
         }
 
         if (clicked != nullptr) DoAction(world, state, clicked->action);
-        else if (overMinimap) state.minimapDrag = true;
-        else if (overPanel) { }
-        else if (state.mode == InputMode::AttackMove)
+        else if (state.mode == InputMode::AttackMove && (overMinimap || !overPanel))
         {
-            const Owned owned = OwnedSelection(world, state.selection);
+            // 맵과 미니맵 어느 쪽을 클릭해도 그 지점으로 공격 이동
+            const Vector2 where = overMinimap ? MinimapToWorld(world.map, mouse) : worldMouse;
+            const Owned   owned = OwnedSelection(world, state.selection);
             if (!owned.mobile.empty())
             {
-                Issue(world, Command::AttackMove(owned.mobile, worldMouse, IsShiftDown()));
-                Mark(state, worldMouse, true);
+                Issue(world, Command::AttackMove(owned.mobile, where, IsShiftDown()));
+                Mark(state, where, true);
             }
             state.mode = InputMode::Normal;
         }
+        else if (overMinimap) state.minimapDrag = true;
+        else if (overPanel) { }
         else if (state.mode == InputMode::Place) PlaceBuilding(world, state, worldMouse);
         else
         {
