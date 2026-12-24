@@ -16,7 +16,7 @@ description: "RTStrategy 문서화 — README.md 본문(조작법/튜닝 포인�
 - 한 줄에 "무엇을 + (필요하면) 왜"를 간결하게
 
 ## README 본문 동기화 체크리스트
-- 조작법 표 ↔ `src/input/input.cpp`의 `UpdateCameraInput`/`UpdateSelectionInput`/`UpdateMoveCommandInput` 실제 바인딩 ↔ `src/render/render.cpp` `DrawHud` 안내 ↔ `scripts/package.sh` 안의 README.txt 조작법
+- 조작법 표 ↔ `src/input/input.cpp`의 `UpdateCameraInput`/`UpdateGameInput` 실제 바인딩 ↔ `src/render/render.cpp` `DrawHud` 안내 ↔ `scripts/package.sh` 안의 README.txt 조작법
 - 튜닝 포인트 표 ↔ `src/core/config.h` `constexpr` 값 — 숫자는 코드에서 직접 복사
 - 코드 읽기 가이드 ↔ 함수/파일 이름 (파일 분리 시 특히)
 - 파일 구조 블록 ↔ 실제 트리

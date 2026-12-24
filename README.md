@@ -1,17 +1,23 @@
 # Raylib RTS Starter
 
-C++17 + raylib 5.5로 만든 최소 RTS 엔진 스타터입니다.
+C++17 + raylib 5.5로 만든 작은 RTS입니다(1.0.0).
 WSL2 Ubuntu + CMake 환경에서 바로 빌드·실행할 수 있습니다.
 
+컴퓨터 상대와 한 판을 할 수 있는 RTS입니다: 광물을 캐고, 건물을 짓고, 병사를 뽑아 적 본진(HQ)을 부수면 이깁니다.
+
 - 고정 틱 시뮬레이션(**20Hz**, `FIXED_DT = 1.0f / 20.0f`)과 렌더링(**최대 60fps**)을 accumulator 패턴으로 분리
-- 유닛 8기 배치, 클릭 / 드래그 박스 선택, 우클릭 이동 명령(대형 배치 + separation steering)
-- `Camera2D`: WASD·방향키 이동, 마우스 휠 줌(커서 아래 좌표 고정)
-- 화면 HUD: FPS, 시뮬레이션 Tick 카운트, 선택된 유닛 수, 조작법 안내
+- 타일 맵(80×60)과 A* 경로탐색, 화면 가장자리 스크롤, 미니맵
+- 전투(자동 공격, 공격 이동, 체력바), 경제(채집, 건설, 생산 대기열, 집결 지점, 인구 제한)
+- AI 상대(플레이어와 같은 명령만 사용), 메뉴 / 일시정지 / 결과 화면, 게임 속도 조절, AI 대 AI 관전, 10 대 10 샌드박스
+- 전장의 안개, 방향별 스프라이트, 효과음, 한글 UI
+- 저장/불러오기, 리플레이, 밸런스 파일(`assets/data/rules.json`), 사용자 설정(`~/.config/rts/settings.json`)
+
+**사용자 설명서:** [`docs/5. 사용자 설명서.md`](<docs/5.%20사용자%20설명서.md>)
 
 **개발 환경**
 
 - 역할별 모듈 구조(`src/`): 시뮬레이션은 창 없이 동작하는 `rts_core` 라이브러리로 분리
-- 단위 테스트 14개(`ctest`), 배포 스크립트는 테스트 실패 시 중단
+- 단위 테스트 57개(`ctest`), AI 대 AI 반복 검사(`rts_soak`), 배포 스크립트는 테스트 실패 시 중단
 - 컴파일 경고 `-Wall -Wextra -Wshadow`를 우리 코드에만 적용 (현재 경고 0, raylib 내부 경고는 제외)
 - VS Code: `Ctrl+Shift+B` 빌드, `F5` gdb 디버깅, `compile_commands.json` 기반 IntelliSense
 - 배포: `bash scripts/package.sh` → `dist/*.tar.gz` + `~/rts/` 복사 (MobaXterm 환경도 `run.sh`가 처리)
@@ -32,30 +38,54 @@ RTStrategy/
 ├── CMakeLists.txt      # C++17, FetchContent로 raylib 5.5 내려받기, rts_starter 타깃 (버전 지정)
 ├── README.md
 ├── assets/
-│   └── fonts/          # HUD 폰트 NotoSans-Regular.ttf + OFL.txt(라이선스) — 빌드 시 실행 파일 옆으로 복사
+│   ├── data/           # 밸런스 rules.json
+│   ├── maps/           # 맵 파일 default.txt
+│   ├── sprites/        # 유닛·건물·광산·타일 그림 (tools/gen_assets.py로 생성)
+│   ├── sounds/         # 효과음 WAV (tools/gen_assets.py로 생성)
+│   └── fonts/          # NanumGothic.ttf + OFL.txt(라이선스) + charset.txt — 빌드 시 실행 파일 옆으로 복사
 ├── CLAUDE.md           # Claude Code용 프로젝트 안내 + 개발 하네스 설명
 ├── .claude/            # Claude Code 하네스 (전문 에이전트/스킬)
-├── docs/               # 번호 매긴 설계 문서 (1. 개발 로드맵, 2. 소스 코드 구조, 3. 단위 테스트 구조, 4. CMake 빌드 구조)
+├── docs/               # 번호 매긴 설계 문서 (1. 개발 로드맵, 2. 소스 코드 구조, 3. 단위 테스트 구조, 4. CMake 빌드 구조, 5. 사용자 설명서)
 ├── .clangd             # clangd 설정 (Cursor/VS Code 정의로 이동·자동완성)
 ├── .vscode/            # VS Code/Cursor 빌드/테스트 작업, F5 디버깅(gdb), 언어 서버 설정
 ├── scripts/
 │   └── package.sh      # 테스트 → Linux 배포 번들 생성 → ~/rts로 복사
+├── tools/
+│   ├── gen_assets.py   # 그림·효과음·글자 목록 생성 (Pillow)
+│   └── soak.cpp        # rts_soak: AI 대 AI 반복 검사
 ├── src/                # include는 src/ 기준 경로: #include "core/unit.h"
 │   ├── core/           # ── rts_core 라이브러리 (창/입력/시간 API 사용 금지 → 테스트에서 창 없이 실행)
-│   │   ├── config.h        # 튜닝 상수 (FIXED_DT, 유닛/카메라/입력 값)
-│   │   ├── math_util.h     # Vec2Sub, LengthSq, LerpVec2, ClampF, MakeRectFromPoints
-│   │   ├── unit.h          # Unit 구조체, RenderPositionOf (렌더 보간)
-│   │   └── simulation.*    # CreateInitialUnits, SimulateTick, IssueMoveCommand
+│   │   ├── config.h        # 튜닝 상수
+│   │   ├── unit.h          # 개체(유닛/건물/광산), UnitHandle, RenderPositionOf
+│   │   ├── command.h       # Command (이동/공격/채집/건설/생산/집결 …)
+│   │   ├── world.*         # World(맵 + 개체 슬롯 + 명령 큐), 생성·제거, 인구·건설 조건
+│   │   ├── tilemap.*       # 타일 맵, 통행·시야선 판정, 벽 충돌, 맵 파일 해석
+│   │   ├── pathfinding.*   # A*
+│   │   ├── spatial_grid.*  # 균일 격자 이웃 검색
+│   │   ├── simulation.*    # SimulateTick: 명령·행동·이동·전투·건설·생산·승패
+│   │   ├── ai.*            # 컴퓨터 플레이어
+│   │   ├── match.*         # 대전/샌드박스 시작 상태
+│   │   ├── visibility.*    # 전장의 안개
+│   │   ├── save.*          # 저장/불러오기, 리플레이
+│   │   ├── rules.*         # 유닛·건물 능력치와 시작 값 (rules.json)
+│   │   └── json.*          # 작은 JSON 해석기
 │   ├── input/
-│   │   └── input.*         # 카메라 이동/줌, 클릭·드래그 선택, 우클릭 이동 명령
+│   │   ├── input.*         # 카메라, 선택, 컨트롤 그룹, 명령 발행
+│   │   ├── keys.*          # 바꿀 수 있는 단축키
+│   │   └── ui.*            # 버튼·미니맵 배치 (입력과 렌더링이 함께 사용)
 │   ├── render/
-│   │   └── render.*        # 격자, 유닛, 마커, 선택 박스, HUD
+│   │   ├── render.*        # 지형, 개체, 안개, HUD, 미니맵, 메뉴
+│   │   └── audio.*         # 효과음
 │   ├── platform/
-│   │   └── platform.*      # 창 생성 (MSAA 미지원 재시도, 실패 안내)
-│   └── main.cpp        # 메인 루프 (accumulator 패턴), 호출 순서만
+│   │   ├── platform.*      # 창 생성 (MSAA 미지원 재시도, 실패 안내)
+│   │   └── settings.*      # 사용자 설정, 저장 파일
+│   └── main.cpp        # 게임 상태 전환(메뉴/진행/일시정지/결과) + accumulator 루프
 └── tests/
-    ├── test_framework.h   # 외부 의존성 없는 최소 TEST/CHECK 매크로
-    └── test_simulation.cpp # 시뮬레이션 단위 테스트 (이동, separation, 대형, 결정론)
+    ├── test_framework.h    # 외부 의존성 없는 최소 TEST/CHECK 매크로
+    ├── test_helpers.h      # 테스트 공용 헬퍼
+    ├── test_simulation.cpp # 이동, separation, 대형, 명령 큐, 핸들, 결정론
+    ├── test_gameplay.cpp   # 맵/경로탐색, 전투, 경제/생산, 승패, AI 대 AI
+    └── test_data.cpp       # 밸런스 JSON, 저장/리플레이, 전장의 안개
 ```
 
 ## 1. 필수 패키지 설치 (WSL2 Ubuntu)
@@ -106,24 +136,56 @@ cmake --build build -j && ctest --test-dir build --output-on-failure   # 전체
 | ------------------------------------------- | ------------------------------------------------------------------ |
 | `InitialUnits_CountIdsAndNoOverlap`       | 초기 8기, id 1~8, 서로 겹치지 않음                                 |
 | `InitialUnits_StayStillWithoutCommands`   | 명령이 없으면 100틱 동안 움직이지 않음                             |
-| `Move_ReachesTargetAndStops`              | 목표 도착 후 정지, 도착 후에도 `hasTarget` 유지                  |
+| `Move_ReachesTargetAndStops`              | 목표 도착 후 정지, 도착 후에도 이동 명령 유지                      |
 | `Move_SpeedPerTickIsUnitSpeed`            | 한 틱 이동량 = `UNIT_SPEED * FIXED_DT`                           |
 | `Move_DoesNotOvershootTarget`             | 한 틱 이동량보다 가까운 목표에 정확히 멈춤                         |
 | `Tick_SavesPreviousPositionBeforeMoving`  | 매 틱 `previousPosition` 갱신 (렌더 보간 계약), 2틱 이상 확인    |
 | `Separation_PushesOverlappingUnitsApart`  | 겹친 두 유닛이 대칭으로 밀려나고 거리가 줄지 않음                  |
 | `Separation_HandlesIdenticalPositions`    | 완전히 같은 좌표에서도 NaN 없이 분리                               |
 | `Speed_IsClampedToUnitMaxSpeed`           | separation이 더해져도 틱당 이동량 ≤ `UNIT_MAX_SPEED * FIXED_DT` |
-| `MoveCommand_NoSelectionDoesNothing`      | 선택이 없으면 `false`, 목표 변경 없음                            |
-| `MoveCommand_OnlySelectedUnitsGetTargets` | 선택된 유닛만 목표를 받음                                          |
+| `SpatialGrid_FindsEveryClosePair`         | 격자 이웃 검색이 전수 검사와 같은 근접 쌍을 중복 없이 찾음         |
+| `Command_AppliedOnlyAtItsTick`            | 명령은 발행 틱에만 적용 (넣는 것만으로는 상태 불변)                |
+| `Command_PastTickIsClampedToCurrent`      | 지난 틱의 명령은 다음 틱에 적용                                    |
+| `MoveCommand_OnlyListedUnitsGetTargets`   | 명령에 적힌 유닛만 목표를 받음                                     |
 | `MoveCommand_FormationCenteredAndSpaced`  | 대형 중심 = 클릭 지점, 슬롯 간격 ≥ `FORMATION_SPACING`          |
 | `MoveCommand_GroupArrivesWithoutOverlap`  | 8기 그룹 이동 10초 후 모두 슬롯 도착, 겹침 없음                    |
-| `Determinism_SameInputsSameResult`        | 같은 명령 → 비트 단위로 같은 위치                                 |
+| `Waypoints_VisitedInOrder`                | 경유지를 넣은 순서대로 지나 마지막 지점에 도착                     |
+| `Waypoints_PlainMoveReplacesQueue`        | 일반 이동 명령은 경유지를 비우고 새 목표로                         |
+| `Waypoints_QueuedMoveOnIdleUnitStartsNow` | 대기 중인 유닛의 경유지 명령은 바로 출발                           |
+| `Stop_HaltsAndClearsWaypoints`            | 정지하면 멈추고 경유지 삭제                                        |
+| `Hold_IsNotPushedButStopIs`               | 위치 고수 유닛은 밀리지 않고, 정지 유닛은 밀림                     |
+| `Handle_InvalidAfterRemoveAndSlotReuse`   | 제거 후 슬롯을 재사용해도 옛 핸들은 무효                           |
+| `Command_StaleHandleDoesNotAffectReusedSlot` | 옛 핸들을 담은 명령이 새 유닛에 영향 없음                       |
+| `Remove_DeadUnitDoesNotPushOthers`        | 제거된 유닛은 다른 유닛을 밀지 않음                                |
+| `Spawn_CreatesSeparatedUnits`             | 500기 생성, 겹침 없음                                              |
+| `Determinism_SameCommandListSameResult`   | 같은 명령 목록 → 비트 단위로 같은 결과 (미리 넣기 = 틱마다 넣기)   |
+
+`test_gameplay.cpp` (이름 접두사로 필터: `./build/rts_tests Economy`):
+
+| 접두사 | 확인하는 것 |
+| --- | --- |
+| `Map_` | 맵 파일 해석과 잘못된 입력 거부, 기본 맵의 모든 광산에 양 팀이 갈 수 있음 |
+| `Path_` | 벽 우회, 도달 불가 목적지, 틱당 경로 계산 수 제한 |
+| `Move_` | 도달 불가·막힌 목적지, 좁은 통로를 그룹이 통과, 밀려도 벽에 들어가지 않음 |
+| `Combat_` | 사거리, 쿨다운, 대상 사망 후 재탐색, 공격 이동, 10 대 10 결정론 |
+| `Command_` | 다른 팀 유닛은 조종 불가 |
+| `Economy_` | 채집·반납, 생산 시간과 비용, 광물·인구 부족, 건설(타일 점유, 일꾼 복귀), 경로 갱신, 집결 지점 |
+| `Victory_` / `Ai_` | 본진 파괴 시 승리, AI 대 AI가 끝까지 진행되고 같은 시드면 같은 결과 |
+| `Data_` | 배포한 `rules.json`이 기본값과 같음, 값 반영, 잘못된 파일 거부 |
+| `Save_` / `Replay_` | 불러온 뒤 진행·리플레이 결과가 원본과 바이트 단위로 같음, 손상된 파일 거부 |
+| `Fog_` | 내 주변만 보임, 안 보이는 적은 공격 지정 불가 |
+
+AI 대 AI를 여러 판 돌려 크래시·결정론·불변식(벽 속 유닛, 음수 광물 등)을 검사합니다:
+
+```bash
+./build/rts_soak 400 assets      # 약 6분
+```
 
 - 테스트가 실제로 버그를 잡는지 시뮬레이션 코드를 일부러 망가뜨려 확인했습니다
-  (`previousPosition` 저장 제거, 오버슈트 보정 제거, separation 한쪽만 적용, 속도 제한 약화 → 모두 실패로 검출).
+  (`previousPosition` 저장 제거, 오버슈트 보정 제거, separation 한쪽만 적용, 속도 제한 약화, 세대 증가·검사 제거, 고수 유닛 밀림, 경유지 유실, 발행 틱 무시, 격자 칸 누락, 경로 계산 제한 해제, 모서리 가로지르기, 벽 충돌 제거, 쿨다운·팀 검사·인구·건설비 누락 → 모두 실패로 검출).
   새 테스트를 쓸 때도 의심되면 같은 방법으로 확인하세요. 예: 이전 틱 값 검사는 첫 틱만 보면 초기값과 같아 저장 누락을 못 잡으므로 2틱 이상 돌립니다.
-- 테스트는 `tests/test_simulation.cpp`에 `TEST(이름) { CHECK(...); CHECK_NEAR(a, b, eps); }` 형식으로 추가합니다.
-- 결정론 테스트(`Determinism_SameInputsSameResult`)는 같은 명령을 두 번 돌려 위치가 비트 단위로 같은지 확인합니다.
+- 테스트는 `tests/`의 `test_*.cpp`에 `TEST(이름) { CHECK(...); CHECK_NEAR(a, b, eps); }` 형식으로 추가합니다.
+- 결정론 테스트(`Determinism_SameCommandListSameResult`)는 같은 명령 목록을 두 가지 방식(처음에 모두 넣기 / 틱마다 넣기)으로 돌려 결과가 비트 단위로 같은지 확인합니다.
   시뮬레이션에 `GetFrameTime()`/`GetRandomValue()` 같은 걸 넣으면 이 테스트가 깨집니다.
 - `scripts/package.sh`도 배포 전에 테스트를 돌리고, 실패하면 배포를 중단합니다.
 
@@ -165,32 +227,65 @@ LIBGL_ALWAYS_SOFTWARE=1 ./build/rts_starter
 
 이 방법으로 실행된다면 코드 문제가 아니라 WSLg의 GPU 드라이버 문제입니다.
 
+반대로 느릴 때는 터미널의 `Renderer:` 줄을 보세요. `llvmpipe`면 소프트웨어 렌더링입니다. WSL2에서 GPU를 쓰려면:
+
+```bash
+GALLIUM_DRIVER=d3d12 ./build/rts_starter      # 배포 번들의 run.sh는 자동으로 설정
+```
+
 ## 3. 조작법
 
-| 입력                             | 동작                                                                |
-| -------------------------------- | ------------------------------------------------------------------- |
-| 마우스 왼쪽 클릭                 | 유닛 하나 선택 (빈 땅 클릭 시 선택 해제)                            |
-| 마우스 왼쪽 드래그               | 사각형 박스에 걸친 유닛 모두 선택                                   |
-| Shift + 클릭 / Shift + 드래그    | 기존 선택에 추가 (클릭은 토글)                                      |
-| 마우스 오른쪽 클릭               | 선택한 유닛들을 클릭 지점으로 이동 (대형 배치, 도착 지점 마커 표시) |
-| `W` `A` `S` `D` / 방향키 | 카메라 이동                                                         |
-| 마우스 휠                        | 커서 위치를 중심으로 줌 인 / 줌 아웃                                |
-| `Esc`                          | 종료                                                                |
+| 입력 | 동작 |
+| --- | --- |
+| 마우스 왼쪽 클릭 / 드래그 | 선택 (드래그는 내 유닛 우선, 유닛이 없으면 건물) |
+| Shift + 클릭 / 드래그 | 선택에 추가 (클릭은 토글) |
+| 마우스 오른쪽 클릭 | 대상에 따라 이동 / 공격(적) / 채집(광산) / 건설 재개(공사 중 건물). 건물 선택 시 집결 지점 |
+| Shift + 오른쪽 클릭 | 경유지 추가 |
+| `F` + 왼쪽 클릭 | 공격 이동 |
+| `X` / `H` | 정지 / 위치 고수 |
+| `B` / `V` | 병영 / 보급고 건설 (일꾼 선택 후 왼쪽 클릭으로 배치) |
+| `Q` | 생산 (본진: 일꾼, 병영: 병사) |
+| `Ctrl` + `1`~`9` / `1`~`9` | 컨트롤 그룹 지정 / 선택 (두 번 누르면 카메라 이동) |
+| `W` `A` `S` `D` / 방향키 / 화면 가장자리 | 카메라 이동 |
+| 마우스 휠 | 커서 위치를 중심으로 줌 |
+| 미니맵 왼쪽 / 오른쪽 클릭 | 카메라 이동 / 명령 |
+| `-` / `=` | 게임 속도 (0.5 ~ 8배) |
+| `F5` / `F9` | 빠른 저장 / 불러오기 |
+| `F1` / `F3` | 조작법 표시 / 경로 표시 |
+| `Esc` | 모드 취소, 일시정지 |
+| `F2` / `Delete` | 샌드박스 전용: 병사 100기 생성 / 선택 유닛 제거 |
 
-> HUD는 `assets/fonts/NotoSans-Regular.ttf`(SIL OFL 1.1)를 `LoadFontEx`로 32px 아틀라스에 굽고 bilinear 필터로 축소해 그립니다.
-> 폰트는 실행 파일 위치(`GetApplicationDirectory()`) 기준 `assets/fonts/`에서 찾고, 없으면 raylib 기본 비트맵 폰트로 대체합니다.
-> ASCII 글리프만 굽기 때문에 HUD 텍스트는 영어로 표시합니다. (한글 HUD가 필요하면 한글 TTF를 쓰고 `LoadFontEx`에 한글 코드포인트를 넘기면 됩니다.)
+선택하면 화면 아래에 정보 패널과 명령 버튼이 나오며, 버튼에 마우스를 올리면 설명이 나옵니다. 단축키는 `~/.config/rts/settings.json`에서 바꿀 수 있습니다.
+
+### 게임 규칙
+
+| 개체 | 비용 | 시간 | HP | 비고 |
+| --- | --- | --- | --- | --- |
+| 일꾼 | 50 | 8초 | 40 | 광물 8씩 채집, 인구 1 |
+| 병사 | 75 | 10초 | 80 | 공격 10 / 1초, 사거리 60, 인구 2 |
+| 본진(HQ) | — | — | 2000 | 일꾼 생산, 반납, 인구 +10. 모두 잃으면 패배 |
+| 병영 | 150 | 25초 | 600 | 병사 생산 |
+| 보급고 | 100 | 15초 | 300 | 인구 +8 (최대 100) |
+
+- 시작: 본진 1, 일꾼 5, 광물 150. 광산 하나에 2500.
+- 병사는 대기 중이거나 공격 이동 중일 때 가까운 적을 자동 공격합니다. 일반 이동 중에는 공격하지 않습니다.
+- AI는 5분 이후부터 병력이 모이면 공격합니다(본진 근처에 적이 오면 바로 방어).
+- 맵은 `assets/maps/default.txt`입니다: `.` 땅, `#` 벽, `$` 광산(2×2의 왼쪽 위), `1`/`2` 본진(3×3의 왼쪽 위). 재빌드 후(파일 복사) 반영됩니다.
+
+- 전장의 안개: 내 유닛·건물의 시야 안만 보입니다. 한 번 본 적 건물과 광산은 계속 표시됩니다.
+- 비용·HP 등의 값은 `assets/data/rules.json`에서 바꾸며 재빌드 없이(게임 재시작) 반영됩니다. 빌드 폴더의 `build/assets/`가 아니라 원본을 고쳤다면 다시 빌드해야 복사됩니다.
+
+> HUD는 `assets/fonts/NanumGothic.ttf`(SIL OFL 1.1)를 `LoadFontEx`로 32px 아틀라스에 굽고 bilinear 필터로 축소해 그립니다.
+> 구울 글자는 `assets/fonts/charset.txt`(ASCII + 한글 2350자 + 기호)입니다. 목록에 없는 글자는 `?`로 나옵니다.
 
 ## 4. 코드 읽기 가이드 (`src/`)
 
 1. **상수/설정** (`core/config.h`) — `FIXED_DT = 1.0f / 20.0f`, 유닛 속도, separation 강도,
    카메라 줌 범위 등 튜닝 값이 모여 있습니다.
-2. **`Unit` 구조체** (`core/unit.h`) — `id`와 `generation` 필드는 실무 RTS에서 쓰는
-   "(인덱스 + 세대) 핸들" 패턴을 엿보기 위한 것입니다. `std::vector`가 재할당되거나
-   슬롯이 재사용될 때 인덱스만 들고 있으면 다른 유닛을 가리킬 수 있으므로,
-   `UnitHandle { index, generation }`을 저장해 두고 `generation`이 달라지면 무효로
-   처리하는 방식입니다. 이 스타터는 단순히 `std::vector<Unit>`을 그대로 순회하되
-   필드만 미리 준비해 두었습니다.
+2. **`Unit`과 핸들** (`core/unit.h`, `core/world.*`) — 유닛은 `World::units` 슬롯 배열에 있고,
+   제거하면 `alive = false`가 되어 free list를 통해 재사용됩니다. 유닛을 오래 참조하는 곳(선택, 컨트롤 그룹,
+   명령)은 `UnitHandle { index, generation }`을 저장하고 `Resolve()`로 조회합니다. 제거할 때마다
+   `generation`이 올라가므로 옛 핸들은 `nullptr`이 됩니다. 순회할 때는 `alive`를 확인합니다.
 3. **accumulator 패턴** (`main.cpp`) — `main()`에서 프레임 시간을 `accumulator`에 쌓고
    `FIXED_DT`(0.05초)만큼 차면 `SimulateTick()`을 한 번 실행합니다.
    렌더링이 60fps든 144fps든 시뮬레이션은 항상 20Hz로 동일하게 돌아갑니다.
@@ -200,14 +295,12 @@ LIBGL_ALWAYS_SOFTWARE=1 ./build/rts_starter
    월드 좌표로 바꿉니다. 단일 클릭 판정, 드래그 박스의 시작/끝 모서리, 우클릭 이동
    지점, 줌 시 커서 기준 target 보정이 모두 이 함수를 사용하므로 카메라의
    `offset`·`target`·`zoom`이 정확히 반영됩니다.
-5. **separation steering** (`core/simulation.cpp`) — `SimulateTick()`에서 모든 유닛 쌍을 검사해
-   두 반지름 + 여유(`SEPARATION_MARGIN`) 안에 들어오면 겹친 비율에 비례해
-   서로 반대 방향으로 밀어냅니다. 이동 명령이 있는 유닛은 목표 방향 속도에 이 힘이
-   더해지고, 속도는 `UNIT_MAX_SPEED`로 제한됩니다.
-6. **대형(formation) 이동** (`core/simulation.cpp`의 `IssueMoveCommand`) — 우클릭 시 선택 유닛들이 한 점에 몰리지 않도록
-   클릭 지점을 중심으로 격자 슬롯을 나눠 목표를 배분합니다.
-   도착한 유닛은 `hasTarget`을 유지하므로 다른 유닛에 밀려나도 제자리 슬롯으로 돌아옵니다.
-   도착 지점 마커는 화면 표시용이라 `input/input.cpp`가 명령이 실제로 내려졌을 때만 설정합니다.
+5. **이동** (`core/simulation.cpp`, `core/pathfinding.*`, `core/tilemap.*`) — 목적지까지 직선으로 갈 수 있으면 바로 가고,
+   아니면 A* 경로를 씁니다. 그룹 이동은 대표 유닛의 경로를 함께 쓰고, 합류할 수 없는 유닛만 틱당
+   `MAX_PATHS_PER_TICK`개씩 계산합니다. 격자 이웃 검색으로 겹친 유닛을 밀어내고, 벽에서는 밀어냅니다.
+6. **명령** (`core/command.h`) — 입력과 AI는 유닛을 직접 바꾸지 않고 `EnqueueCommand()`로 큐에 넣습니다.
+   `SimulateTick()`이 발행 틱에 적용하므로 "초기 상태 + 명령 목록"으로 게임이 재현됩니다.
+   팀 번호가 붙은 명령은 그 팀의 개체에만 적용됩니다. 선택과 컨트롤 그룹은 `input/`의 상태입니다.
 7. **창 생성** (`platform/platform.cpp`) — MSAA 미지원 드라이버면 MSAA 없이 자동 재실행, 그래도 실패하면 안내 후 종료합니다.
 
 ## 5. 튜닝 포인트 (`src/core/config.h`)
@@ -215,13 +308,22 @@ LIBGL_ALWAYS_SOFTWARE=1 ./build/rts_starter
 | 상수                                      | 기본값                  | 의미                             |
 | ----------------------------------------- | ----------------------- | -------------------------------- |
 | `FIXED_DT`                              | `1.0f / 20.0f`        | 시뮬레이션 틱 간격 (20Hz)        |
-| `UNIT_SPEED`                            | `160.0f`              | 유닛 이동 속도 (월드 단위/초)    |
+| `UNIT_SPEED`                            | `160.0f`              | 기본 이동 속도 (유닛별 값은 `rules.json`) |
 | `SEPARATION_SPEED`                      | `120.0f`              | 겹쳤을 때 밀어내는 최대 속도     |
 | `SEPARATION_MARGIN`                     | `4.0f`                | 유닛 사이 최소 여유              |
 | `FORMATION_SPACING`                     | `UNIT_RADIUS * 2 + 8` | 이동 대형 간격                   |
 | `CAMERA_PAN_SPEED`                      | `520.0f`              | 카메라 이동 속도 (zoom 1.0 기준) |
 | `CAMERA_MIN_ZOOM` / `CAMERA_MAX_ZOOM` | `0.35f` / `3.0f`    | 줌 범위                          |
+| `WAYPOINT_RADIUS`                       | `UNIT_RADIUS`         | 중간 경유지 통과 판정 반경       |
+| `DEBUG_SPAWN_COUNT`                     | `100`                 | `F2` 한 번에 생성하는 유닛 수    |
+| `DOUBLE_TAP_TIME`                       | `0.35f`               | 그룹 번호 두 번 누르기 판정(초)  |
+| `TILE_SIZE` | `40.0f` | 타일 한 변 |
+| `MAX_PATHS_PER_TICK` | `8` | 틱당 개별 경로 계산 수 |
+| `AGGRO_RANGE` | `220.0f` | 적 자동 발견 거리 |
+| `MAX_QUEUE` | `5` | 생산 대기열 |
 | `MOVE_MARKER_LIFETIME`                  | `1.5f`                | 도착 지점 마커 표시 시간(초)     |
+
+채집량·시작 자원·최대 인구·AI 첫 공격 시각 등 게임 규칙 값은 `assets/data/rules.json`에 있습니다(`carry_amount`, `gather_ticks`, `mine_amount`, `start_minerals`, `start_workers`, `max_supply`, `ai_*`, 유닛별 `units`).
 
 ## 6. 문제 해결
 
@@ -253,30 +355,31 @@ bash scripts/package.sh
 
 ```text
 dist/
-├── rts_starter-0.1.0-linux-x86_64.tar.gz         # 배포 파일
-├── rts_starter-0.1.0-linux-x86_64.tar.gz.sha256  # 체크섬
-└── rts_starter-0.1.0-linux-x86_64/               # 압축 전 폴더 (내용 동일)
+├── rts_starter-1.0.0-linux-x86_64.tar.gz         # 배포 파일
+├── rts_starter-1.0.0-linux-x86_64.tar.gz.sha256  # 체크섬
+└── rts_starter-1.0.0-linux-x86_64/               # 압축 전 폴더 (내용 동일)
     ├── rts_starter     # 실행 파일 (Release, strip)
-    ├── assets/fonts/   # HUD 폰트 + OFL 라이선스 (실행 파일 옆에 있어야 함)
+    ├── assets/         # 폰트·그림·소리·맵·밸런스 (실행 파일 옆에 있어야 함)
+    ├── MANUAL.md       # 사용자 설명서
     ├── run.sh          # 실행 스크립트 (--software = LIBGL_ALWAYS_SOFTWARE=1, WSLg :0 자동 전환 / --keep-display)
     └── README.txt      # 버전·빌드 해시·필요 패키지·조작법 안내
 ```
 
-- 만든 뒤 번들 파일(`rts_starter`, `assets/`, `run.sh`, `README.txt`)을 **`~/rts/`로 복사**합니다. 바로 `~/rts/run.sh`로 실행할 수 있습니다.
+- 만든 뒤 번들 파일(`rts_starter`, `assets/`, `run.sh`, `README.txt`, `MANUAL.md`)을 **`~/rts/`로 복사**합니다. 바로 `~/rts/run.sh`로 실행할 수 있습니다.
   - 같은 이름의 파일만 덮어쓰고, `~/rts/`에 있는 다른 파일은 지우지 않습니다.
   - 다른 위치로 복사: `INSTALL_DIR=/원하는/경로 bash scripts/package.sh`
   - 복사 없이 `dist/`만 만들기: `INSTALL_DIR= bash scripts/package.sh`
 - 개발용 `build/`와 별도로 `build-release/`에 Release 빌드를 만듭니다. 개발 빌드에는 영향이 없습니다.
 - raylib는 정적 링크, `libstdc++`/`libgcc`도 `-static-libstdc++ -static-libgcc`로 실행 파일에 포함합니다.
-- **버전**은 `CMakeLists.txt`의 `project(rts_starter VERSION 0.1.0 ...)` 값을 씁니다. 새 버전을 배포할 때는 이 숫자만 올리면 파일 이름에 반영됩니다.
+- **버전**은 `CMakeLists.txt`의 `project(rts_starter VERSION 1.0.0 ...)` 값을 씁니다. 새 버전을 배포할 때는 이 숫자만 올리면 파일 이름에 반영됩니다.
   `README.txt`의 빌드 해시는 마지막 git 커밋 기준이므로, 배포 전에 커밋해 두는 것이 좋습니다.
 - `build-release/`, `dist/`는 `.gitignore`에 들어 있어 커밋되지 않습니다.
 
 ### 받는 PC에서 실행
 
 ```bash
-tar xzf rts_starter-0.1.0-linux-x86_64.tar.gz
-cd rts_starter-0.1.0-linux-x86_64
+tar xzf rts_starter-1.0.0-linux-x86_64.tar.gz
+cd rts_starter-1.0.0-linux-x86_64
 ./run.sh                # 창이 안 뜨거나 OpenGL/GLX 오류가 나면: ./run.sh --software
 ```
 
@@ -287,14 +390,14 @@ cd rts_starter-0.1.0-linux-x86_64
 - OpenGL/X11 런타임 라이브러리 (GLFW가 실행 시 동적으로 불러옵니다):
 
   ```bash
-  sudo apt install -y libgl1 libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6
+  sudo apt install -y libgl1 libgl1-mesa-dri libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6 libpulse0
   ```
 - WSL2라면 WSLg (Windows 11 또는 Windows 10 21H2 이상)
 
 ## 8. 데이터 저장 (DB) 방침
 
-**현재는 DB를 사용하지 않습니다.** RTStrategy는 한 PC에서 실행하는 게임이고, 게임 상태는 실행 중 메모리(`std::vector<Unit>`)에만 있습니다. 게임을 끈 뒤 남겨야 할 데이터가 아직 없으므로, DB를 넣으면 설치·연결 설정·배포 요구사항만 늘어납니다.
-(AeroLink처럼 데이터를 계속 쌓고 여러 사용자가 웹에서 조회하는 서버 시스템과는 다릅니다.)
+**DB를 사용하지 않고 파일로 저장합니다.** 한 PC에서 실행하는 게임이라 DB를 넣으면 설치·배포 요구사항만 늘어납니다.
+현재 파일: 밸런스 `assets/data/rules.json`, 설정 `~/.config/rts/settings.json`, 저장/리플레이 `~/.local/share/rts/`.
 
 ### 저장이 필요해질 때 권장 방법
 
@@ -303,7 +406,7 @@ cd rts_starter-0.1.0-linux-x86_64
 | 유닛·건물 능력치 같은 게임 데이터 정의 | JSON 같은 데이터 파일 (`assets/data/units.json` 등)                                                                                                                                                  |
 | 게임 저장 / 불러오기                    | 저장 파일 하나 (JSON 또는 바이너리)                                                                                                                                                                    |
 | 사용자 설정 (해상도, 키 설정, 음량)     | 설정 파일 (`~/.config/rts/settings.json` 등)                                                                                                                                                         |
-| 리플레이                                | 플레이어가 내린 **명령만** 기록한 파일. 시뮬레이션은 같은 입력이면 항상 같은 결과가 나오므로(`Determinism_SameInputsSameResult` 테스트로 확인 중) 명령만 다시 돌리면 게임이 그대로 재현됩니다. |
+| 리플레이                                | 플레이어가 내린 **명령만** 기록한 파일. 시뮬레이션은 같은 입력이면 항상 같은 결과가 나오므로(`Determinism_SameCommandListSameResult` 테스트로 확인 중) 명령만 다시 돌리면 게임이 그대로 재현됩니다. |
 | 전적·통계를 많이 쌓고 검색             | 이때 처음으로 **SQLite** 고려 — 파일 하나짜리 DB라 서버가 필요 없고 배포 번들에 함께 넣을 수 있습니다.                                                                                          |
 | 온라인 멀티플레이·계정·랭킹           | 게임이 아니라 별도 서버 쪽에서 DB(PostgreSQL 등) 사용                                                                                                                                                  |
 
@@ -372,3 +475,22 @@ git remote -v
 
 - `docs/2. 소스 코드 구조-v0.1.0.md`에 부록 A(틱·보간·alpha 계산) 추가, 단위 테스트 구조 문서 작성: `docs/3. 단위 테스트 구조.md` (CMake/CTest 연결, 이름 필터, 테스트 자동 등록, Determinism 테스트)
 - CMake 빌드 구조 설명 문서 작성: `docs/4. CMake 빌드 구조.md` (configure/build 2단계, 타깃·PUBLIC/PRIVATE/INTERFACE, `CMakeLists.txt` 단계별 해설, 의존 관계도, `build/` 산출물)
+
+# 2026-12-24
+
+- 로드맵 단계 1(0.2.0) 완료: 명령 큐(`core/command.h`, `core/world.*`) 도입 — 입력은 명령만 넣고 `SimulateTick`이 발행 틱에 적용. 선택은 `Unit`에서 입력 계층의 핸들 목록으로 이동
+- `UnitHandle`(index + generation), 유닛 제거·슬롯 재사용 추가
+- 경유지(Shift+우클릭, 경로 표시), 정지(`X`)·위치 고수(`H`) — `S`는 카메라 이동이라 피함, 컨트롤 그룹(Ctrl+1~9), 유닛 생성/제거(`F2`/`Delete`)
+- separation 이웃 검색을 균일 격자(`core/spatial_grid.*`)로 변경 (O(n²) → O(n))
+- HUD에 틱당 시뮬레이션 시간·유닛 수 표시. 508기에서 평균 0.2~0.4ms (목표 2ms 이하)
+- 단위 테스트 14개 → 25개, 결정론 테스트를 "명령 목록 → 결과" 형태로 변경
+- 로드맵 단계 2(0.3.0): 타일 맵·맵 파일(`assets/maps/default.txt`), A* 경로탐색(그룹은 대표 경로 공유, 틱당 계산 수 제한), 벽 충돌, 가장자리 스크롤·카메라 경계, 미니맵, 경로 표시(F3)
+- 로드맵 단계 3(0.4.0): 팀·체력·공격, 자동 공격·공격 지정·공격 이동(`F` — `A`는 카메라 이동이라 피함), 체력바, 10 대 10 샌드박스
+- 로드맵 단계 4(0.5.0): 광물 채집, 건설(병영·보급고), 생산 대기열, 집결 지점, 인구 제한, 선택 패널과 명령 버튼
+- 로드맵 단계 5(0.6.0): 메뉴·일시정지·결과 화면, 승패 판정, AI 상대(같은 명령 큐 사용), 게임 속도 조절, AI 대 AI 관전
+- 성능: 기본 맵에서 500기 이동 시 틱 평균 0.9~1.2ms (이동 명령을 적용하는 틱만 최대 13ms)
+- 단위 테스트 25개 → 49개. 3~5단계 버전은 따로 배포하지 않고 0.6.0으로 한 번에 묶음
+- 로드맵 단계 6(0.7.0): 밸런스를 `assets/data/rules.json`으로 분리, 사용자 설정 파일, 빠른 저장/불러오기(`F5`/`F9`), 명령 로그 리플레이
+- 로드맵 단계 7(0.8.0): 8방향 스프라이트·건물·지형 그림과 효과음(`tools/gen_assets.py`), 한글 UI(나눔고딕으로 교체), 전장의 안개, 정보 패널·툴팁
+- 로드맵 단계 8(1.0.0): 벽 통과 검사(`LineClear`) 최적화로 500기 명령 틱 9.6~13.4ms → 2.2~3.5ms. 1000기 59.7 FPS·틱 평균 1.9ms(GPU). `rts_soak` 400판 실패 0. 사용자 설명서 추가, `run.sh`가 WSL GPU 드라이버 지정
+- 단위 테스트 49개 → 57개. 6~8단계는 따로 배포하지 않고 1.0.0으로 묶음

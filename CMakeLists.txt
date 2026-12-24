@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(rts_starter VERSION 0.1.0 LANGUAGES C CXX)
+project(rts_starter VERSION 1.0.0 LANGUAGES C CXX)
 
 # ---------------------------------------------------------------------------
 # C++17
@@ -56,7 +56,17 @@ target_compile_options(rts_warnings INTERFACE -Wall -Wextra -Wshadow)
 #   - raylib는 Vector2/Color 타입 때문에 링크하지만 창/입력 API는 쓰지 않는다
 # ---------------------------------------------------------------------------
 add_library(rts_core STATIC
+    src/core/ai.cpp
+    src/core/json.cpp
+    src/core/rules.cpp
+    src/core/save.cpp
+    src/core/visibility.cpp
+    src/core/match.cpp
+    src/core/pathfinding.cpp
     src/core/simulation.cpp
+    src/core/spatial_grid.cpp
+    src/core/tilemap.cpp
+    src/core/world.cpp
 )
 target_include_directories(rts_core PUBLIC src)   # #include "core/unit.h" 처럼 src/ 기준 경로로 포함
 target_link_libraries(rts_core PUBLIC raylib PRIVATE rts_warnings)
@@ -67,8 +77,12 @@ target_link_libraries(rts_core PUBLIC raylib PRIVATE rts_warnings)
 add_executable(rts_starter
     src/main.cpp
     src/input/input.cpp
+    src/input/keys.cpp
+    src/input/ui.cpp
+    src/render/audio.cpp
     src/render/render.cpp
     src/platform/platform.cpp
+    src/platform/settings.cpp
 )
 target_link_libraries(rts_starter PRIVATE rts_core raylib rts_warnings)
 
@@ -85,7 +99,14 @@ add_custom_command(TARGET rts_starter POST_BUILD
 # ---------------------------------------------------------------------------
 if(RTS_BUILD_TESTS)
     enable_testing()
-    add_executable(rts_tests tests/test_simulation.cpp)
+    add_executable(rts_tests tests/test_simulation.cpp tests/test_gameplay.cpp tests/test_data.cpp)
+    target_compile_definitions(rts_tests PRIVATE RTS_ASSET_DIR="${CMAKE_SOURCE_DIR}/assets")
     target_link_libraries(rts_tests PRIVATE rts_core rts_warnings)
     add_test(NAME rts_tests COMMAND rts_tests)
 endif()
+
+# ---------------------------------------------------------------------------
+# rts_soak: AI 대 AI 반복 대전 (크래시/결정론/불변식). 예: ./build/rts_soak 300
+# ---------------------------------------------------------------------------
+add_executable(rts_soak tools/soak.cpp)
+target_link_libraries(rts_soak PRIVATE rts_core rts_warnings)

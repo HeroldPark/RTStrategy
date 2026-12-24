@@ -1,0 +1,19 @@
+{
+  "start_minerals": 150,
+  "start_workers": 5,
+  "mine_amount": 2500,
+  "carry_amount": 8,
+  "gather_ticks": 40,
+  "max_supply": 100,
+  "ai_workers": 11,
+  "ai_barracks": 2,
+  "ai_first_wave_sec": 300,
+  "ai_wave_size": 10,
+  "units": {
+    "Worker": {"hp": 40, "radius": 11, "speed": 150, "damage": 4, "range": 8, "cooldown": 20, "cost": 50, "build_ticks": 160, "supply_used": 1, "sight": 240},
+    "Soldier": {"hp": 80, "radius": 14, "speed": 160, "damage": 10, "range": 60, "cooldown": 20, "cost": 75, "build_ticks": 200, "supply_used": 2, "sight": 280},
+    "Base": {"hp": 2000, "supply_provided": 10, "sight": 360},
+    "Barracks": {"hp": 600, "cost": 150, "build_ticks": 500, "sight": 280},
+    "Depot": {"hp": 300, "cost": 100, "build_ticks": 300, "supply_provided": 8, "sight": 240}
+  }
+}

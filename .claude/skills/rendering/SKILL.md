@@ -10,9 +10,9 @@ description: "RTStrategy 렌더링·HUD 개발 워크플로우 — 유닛/격자
 ## 그리기 순서 (`main()`)
 ```
 BeginDrawing → ClearBackground({20,23,32,255})
-  BeginMode2D(camera): DrawWorldGrid → DrawMoveMarker → DrawUnits(units, alpha)   // 월드 공간
+  BeginMode2D(camera): DrawWorld(world, camera, input, alpha)                       // 월드 공간
   EndMode2D
-  DrawSelectionBoxOverlay → DrawHud                                               // 화면 공간
+  DrawHud → (일시정지·결과면) DrawMenu                                              // 화면 공간
 EndDrawing
 ```
 뒤에 그린 것이 위에 덮인다. 새 월드 요소는 레이어 의도에 맞는 위치에 삽입한다.
@@ -24,7 +24,7 @@ EndDrawing
 4. 줌과 무관하게 일정해야 하는 선 두께/크기는 `/ camera.zoom` 보정
 
 ## HUD 규칙
-- 영어/ASCII만 사용 (기본 폰트에 한글 없음)
+- **화면 글자는 한글**이며 `render.cpp`의 `Text`/`TextWidth`로 그린다. 폰트는 `assets/fonts/NanumGothic.ttf`, 구울 글자는 `assets/fonts/charset.txt`(`tools/gen_assets.py`가 생성) — 목록에 없는 글자는 `?`로 나온다.
 - `kMargin` 등 기존 레이아웃 상수를 따라 배치, `TextFormat`으로 값 표시
 - 조작 안내 문구는 실제 바인딩과 일치해야 함 (input-camera와 확인)
 

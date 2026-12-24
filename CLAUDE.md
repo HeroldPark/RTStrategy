@@ -18,6 +18,10 @@ cmake --build build -j && ./build/rts_starter
 # Clean rebuild
 rm -rf build && cmake -B build && cmake --build build -j
 
+# AI-vs-AI soak (crash/determinism/invariants), and 1000-unit benchmark (WSLg needs GALLIUM_DRIVER=d3d12 to use the GPU)
+./build/rts_soak 400 assets
+GALLIUM_DRIVER=d3d12 ./build/rts_starter --bench 1000
+
 # Unit tests (no window needed)
 ctest --test-dir build --output-on-failure
 ./build/rts_tests                 # per-test output
@@ -49,28 +53,40 @@ bash scripts/package.sh
 | --- | --- | --- |
 | `core/config.h` | all tuning `constexpr`s (namespace `rts`) | header |
 | `core/math_util.h`, `core/unit.h` | vector helpers, `Unit`, `RenderPositionOf` | header |
-| `core/simulation.h/.cpp` | `CreateInitialUnits`, `SimulateTick`, `IssueMoveCommand` | `rts_core` |
-| `input/input.h/.cpp` | `SelectionInput`, `MoveMarker`, camera/selection/move-command input | `rts_starter` |
-| `render/render.h/.cpp` | all `Draw*` functions and the HUD | `rts_starter` |
-| `platform/platform.h/.cpp` | `InitGameWindow` (window creation + failure fallback) | `rts_starter` |
-| `main.cpp` | the accumulator loop only | `rts_starter` |
+| `core/rules.*`, `core/json.*` | balance data loaded from `rules.json` | `rts_core` |
+| `core/visibility.*`, `core/save.*` | fog of war; save/load and replay | `rts_core` |
+| `core/command.h` | `Command` (Move/Stop/Hold/Spawn/Remove) | header |
+| `core/world.h/.cpp` | `World` (map, unit slots, command queue, minerals), spawn/remove/`Resolve`, supply/train/build checks | `rts_core` |
+| `core/tilemap.h/.cpp` | `TileMap`, passability/line-of-sight/wall push-out, `ParseMap` | `rts_core` |
+| `core/pathfinding.h/.cpp` | A* on tiles with string-pulling | `rts_core` |
+| `core/spatial_grid.h/.cpp` | uniform spatial hash (separation, target search) | `rts_core` |
+| `core/simulation.h/.cpp` | `SimulateTick`: commands, behaviors, movement, combat, construction, production, victory | `rts_core` |
+| `core/ai.h/.cpp`, `core/match.h/.cpp` | computer player; match/sandbox setup | `rts_core` |
+| `input/input.h/.cpp`, `input/ui.h/.cpp` | camera, selection, control groups, command input; button/minimap layout shared with render | `rts_starter` |
+| `render/render.*`, `render/audio.*` | all `Draw*` functions, HUD, menus; sound effects | `rts_starter` |
+| `platform/platform.*`, `platform/settings.*` | window creation + failure fallback; user settings and file I/O | `rts_starter` |
+| `main.cpp` | screen state (menu/playing/paused/result), map file load, accumulator loop | `rts_starter` |
 
 Folders map 1:1 to harness domains. Includes are relative to `src/` (`#include "core/unit.h"`): `rts_core` exports `src` as a PUBLIC include dir. Code in `core/` must never include from `input/`, `render/` or `platform/`.
 
-**`rts_core` must stay window-free.** `core/` code may use raylib *types* (`Vector2`, `Color`) but must not call window, input, time or random APIs (`GetFrameTime`, `GetTime`, `IsKeyDown`, `GetMousePosition`, `GetRandomValue`, …). That keeps it deterministic and lets `rts_tests` run headless. Presentation side effects belong in the input layer. For example, `IssueMoveCommand` returns `bool` and `UpdateMoveCommandInput` sets the `MoveMarker`.
+**`rts_core` must stay window-free.** `core/` code may use raylib *types* (`Vector2`, `Color`) but must not call window, input, time or random APIs (`GetFrameTime`, `GetTime`, `IsKeyDown`, `GetMousePosition`, `GetRandomValue`, …). That keeps it deterministic and lets `rts_tests` run headless. Presentation side effects belong in the input layer. For example, `UpdateGameInput` enqueues a `Command` and sets the `MoveMarker`.
 
 **Fixed-tick simulation vs. variable-rate rendering.** This split is the core design:
-- `main()` accumulates frame time (clamped to `MAX_FRAME_TIME`) and runs `SimulateTick(units, FIXED_DT)` once per 1/20 s. Simulation logic must use only `dt`/`FIXED_DT`, never `GetFrameTime()`, so it stays deterministic at 20 Hz regardless of FPS.
+- `main()` accumulates frame time (clamped to `MAX_FRAME_TIME`) and runs `UpdateAi` + `SimulateTick(world, FIXED_DT)` once per 1/20 s (frame time × game speed). Simulation logic must use only `dt`/`FIXED_DT`, never `GetFrameTime()`, so it stays deterministic at 20 Hz regardless of FPS.
 - Rendering runs at up to 60 fps and interpolates between `Unit::previousPosition` and `Unit::position` using `alpha = accumulator / FIXED_DT` (`RenderPositionOf`). Any new per-unit visual state that moves must follow the same previous/current pattern. `SimulateTick` has to save `previousPosition` before it moves a unit.
 - Camera panning/zoom and the move-marker timer are presentation state. They update with frame time, outside the tick loop.
 
-**Frame order in `main()`:** camera input → fixed ticks → selection/move-command input (mutations take effect on the *next* tick) → draw world inside `BeginMode2D(camera)` (grid, marker, units) → draw screen-space overlays (selection box, HUD).
+**Frame order in `main()` while playing:** camera input → fixed ticks → `UpdateGameInput` (commands take effect on the *next* tick) → `DrawWorld` inside `BeginMode2D(camera)` → `DrawHud` (and menus) in screen space.
 
-**Coordinates.** Mouse input is always converted with `GetScreenToWorld2D(mouse, camera)` before it touches world state: click picking, drag-box corners, right-click targets, and zoom-around-cursor all use it. Click padding is in screen pixels and gets divided by zoom. Selection picking uses the *interpolated* render position (that's why `alpha` is passed to `UpdateSelectionInput`).
+**Coordinates.** Mouse input is always converted with `GetScreenToWorld2D(mouse, camera)` before it touches world state: click picking, drag-box corners, right-click targets, and zoom-around-cursor all use it. Click padding is in screen pixels and gets divided by zoom. Selection picking uses the *interpolated* render position (that's why `alpha` is passed to `UpdateGameInput`).
 
-**Movement.** `IssueMoveCommand` spreads the selected units over a grid of formation slots (`FORMATION_SPACING`) centered on the click. `SimulateTick` combines seek-to-target velocity with O(n²) pairwise separation steering and clamps the result to `UNIT_MAX_SPEED`. Units keep `hasTarget` after arriving, so they return to their slot if they get pushed off it.
+**Commands.** Input (and later AI) never mutates units; it calls `EnqueueCommand`. `SimulateTick` applies commands whose `tick <= world.tick` in insertion order, so initial state + command list reproduces a game. Selection and control groups are input-layer state, not part of `Unit`.
 
-**Unit handles.** `Unit::id` and `Unit::generation` are placeholders for the (index + generation) handle pattern. Nothing validates them yet. Units are stored in a plain `std::vector<Unit>` and iterated by index. If you add unit removal or long-lived references to units, implement the handle check instead of storing raw indices or pointers.
+**Movement.** A Move command spreads units over formation slots; `queued` appends to `Unit::waypoints` (user goals). `Unit::path` holds computed nav points to the current goal: direct if `LineClear`, else A*. Group moves share one leader path; the rest queue for `MAX_PATHS_PER_TICK`. Separation neighbors are visited in index order (determinism); workers gathering skip separation, `UnitOrder::Hold` units are never pushed. An empty `TileMap` means no obstacles (used by unit tests).
+
+**Entities.** Buildings and mines live in the same `World::units` slots as mobile units (`IsStructure`), occupy tiles, and are balanced via `StatsOf(kind)` in `core/unit.h`. `SpawnUnit`/`SpawnStructure` can reallocate the vector: don't hold `Unit*`/`Unit&` across them. Team-stamped commands only affect that team; the AI must act only through commands.
+
+**Unit handles.** `World::units` is a slot array with a free list. Loops must skip `!alive`. Anything that keeps a reference across ticks stores a `UnitHandle` (index + generation) and looks it up with `Resolve`; never store raw indices or pointers.
 
 **Window creation fallback.** raylib 5.5 segfaults inside `InitWindow` when `glfwCreateWindow` fails (it calls `GetCurrentMonitor()` with a NULL handle), and `SetConfigFlags` can only add flags, never clear MSAA. So `InitGameWindow` (`platform/platform.cpp`) installs a SIGSEGV handler only around `InitWindow` (`InstallInitCrashHandler`/`OnWindowInitFailure`). On failure with MSAA on, it re-execs `/proc/self/exe` with `RTS_NO_MSAA=1`; otherwise it prints a `--software` hint and exits 1. Keep the handler limited to that window and async-signal-safe.
 
@@ -79,10 +95,12 @@ Folders map 1:1 to harness domains. Includes are relative to `src/` (`#include "
 ## Conventions
 
 - Code comments and `README.md` are written in Korean. Match that when editing.
-- On-screen text (HUD) must stay ASCII/English: the HUD font (`assets/fonts/NotoSans-Regular.ttf`, loaded by `LoadHudFont` in `render/`) is baked with ASCII glyphs only, and the fallback default font has no Hangul either. Korean text would need a Hangul TTF plus Hangul codepoints in `LoadFontEx`. Draw HUD text with `DrawHudText`/`MeasureHudText`, not `DrawText`.
+- On-screen text is Korean. The HUD font (`assets/fonts/NanumGothic.ttf`, loaded by `LoadRenderAssets` in `render/`) is baked with the glyphs in `assets/fonts/charset.txt` (ASCII + KS X 1001 Hangul + a few symbols); a character outside it renders as `?`. Draw text with the `Text`/`TextWidth` helpers in `render.cpp`, not `DrawText`. Don't subset or modify the font file (OFL reserved font name).
+- Sprites, sounds and `charset.txt` are generated by `python3 tools/gen_assets.py`; edit the script, not the outputs.
 - Runtime assets live in `assets/`; a POST_BUILD step copies them next to the binary and `scripts/package.sh` bundles them. Load them relative to `GetApplicationDirectory()`.
-- Gameplay tuning values belong in `src/core/config.h`. The README's tuning table mirrors them, so update it when you change defaults.
-- New simulation behavior gets a test in `tests/test_simulation.cpp`. A test should fail if the behavior is removed: e.g. checking `previousPosition` needs two ticks, because after one tick it still equals the start position.
+- Balance values (per-kind stats, start resources, AI timing) live in `core/rules.h` with the same defaults in `assets/data/rules.json` (a test checks they match). Engine constants stay in `src/core/config.h`. The README and user manual tables mirror both.
+- `core/save.cpp` serializes every field of `World`/`Unit`/`Command`/`AiState`: when adding a field, add it to `Visit` and bump `kVersion`.
+- New simulation behavior gets a test in `tests/test_*.cpp`. A test should fail if the behavior is removed: e.g. checking `previousPosition` needs two ticks, because after one tick it still equals the start position.
 
 ## 하네스: RTStrategy 개발
 
@@ -98,4 +116,7 @@ Folders map 1:1 to harness domains. Includes are relative to `src/` (`#include "
 | ---------- | ----------------------------------------------------------------------------------------------------- | ---- | ---------------------------------------------- |
 | 2026-12-18 | 초기 구성 (5개 에이전트: simulation/input-camera/rendering/build-ops/docs-writer + rtstrategy-dev 오케스트레이터) | 전체 | ../AeroLink 하네스 구조를 본떠 RTStrategy용으로 구축 |
 | 2026-12-18 | `src/` 하위를 도메인 폴더(core/input/render/platform)로 분리, 담당 경로 갱신 | 전체 | 폴더 = 에이전트 담당 영역 1:1 |
+| 2026-12-24 | 단계 6~8(데이터·저장·연출·1.0) 구조에 맞춰 Architecture·Conventions 갱신 | CLAUDE.md, 도메인 스킬 | 로드맵 1.0.0 |
+| 2026-12-24 | 단계 2~5(맵·전투·경제·AI) 구조에 맞춰 Architecture 갱신 | CLAUDE.md | 로드맵 0.6.0 |
+| 2026-12-24 | 단계 1(명령 큐·핸들) 구조에 맞춰 Architecture·스킬의 함수명 갱신 | CLAUDE.md, simulation/input-camera 스킬 | 로드맵 0.2.0 |
 | 2026-12-18 | `main.cpp` 모듈 분리에 맞춰 담당 파일 경로 갱신, simulation에 테스트 작성 의무, 오케스트레이터 병렬 실행 조건 완화 | 전체 | 파일 분리 + `rts_core`/`rts_tests` 도입 |

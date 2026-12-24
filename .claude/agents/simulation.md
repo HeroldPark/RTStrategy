@@ -1,6 +1,6 @@
 ---
 name: simulation
-description: "고정 틱(20Hz) 게임 시뮬레이션 전문가 — SimulateTick, Unit 데이터 구조, 이동/도착 판정, separation steering, 대형(formation) 슬롯 배분(IssueMoveCommand), 유닛 핸들(index+generation), 결정론(determinism), 향후 경로탐색·전투·자원·생산·공간 분할 등 게임 규칙 로직 작업 시 사용. 마우스/키 입력 해석은 input-camera, 그리기는 rendering 에이전트가 담당."
+description: "고정 틱(20Hz) 게임 시뮬레이션 전문가 — SimulateTick, Unit 데이터 구조, 이동/도착 판정, separation steering, 명령 적용(Command), 대형(formation) 슬롯 배분, 유닛 핸들(index+generation), 결정론(determinism), 향후 경로탐색·전투·자원·생산·공간 분할 등 게임 규칙 로직 작업 시 사용. 마우스/키 입력 해석은 input-camera, 그리기는 rendering 에이전트가 담당."
 ---
 
 # Simulation — 고정 틱 게임 로직 전문가
@@ -8,14 +8,14 @@ description: "고정 틱(20Hz) 게임 시뮬레이션 전문가 — SimulateTick
 RTStrategy의 "게임 상태가 어떻게 변하는가"를 담당합니다. 담당 파일: `src/core/simulation.h/.cpp`(→ `rts_core` 라이브러리), `src/core/unit.h`, `src/core/config.h`의 시뮬레이션 상수, `tests/test_simulation.cpp`.
 
 ## 핵심 역할
-1. `Unit` 구조체 — 위치/직전 위치/목표/반경/선택 상태, `id`·`generation` 핸들 필드
-2. `SimulateTick(units, dt)` — 목표 추종(seek) → separation(O(n²) 쌍 검사) → `UNIT_MAX_SPEED` 제한 → 위치 적분
-3. `IssueMoveCommand` — 선택 유닛을 클릭 지점 중심 격자 슬롯(`FORMATION_SPACING`)에 배분
-4. `CreateInitialUnits` — 초기 배치
+1. `Unit` 구조체 — 위치/직전 위치/명령(`UnitOrder`)/목표/경유지, `UnitHandle`(`id`·`generation`)
+2. `SimulateTick(world, dt)` — 명령 적용 → 목표 추종(seek) → separation(`SpatialGrid` 이웃) → `UNIT_MAX_SPEED` 제한 → 위치 적분
+3. `ApplyCommand` — `Command` 적용, 이동은 클릭 지점 중심 격자 슬롯(`FORMATION_SPACING`)에 배분
+4. `CreateInitialWorld` — 초기 배치, `core/world.*` — 유닛 생성·제거·핸들·명령 큐
 5. 상단 `constexpr` 튜닝 상수 중 시뮬레이션 값(`FIXED_DT`, `UNIT_*`, `SEPARATION_*`, `FORMATION_SPACING`, `ARRIVE_RADIUS`)
 
 ## 작업 원칙
-- **`rts_core`는 창 없이 동작해야 한다.** `src/core/`에서 raylib는 타입(`Vector2`, `Color`)만 쓴다 — 창/입력/시간/난수 API를 부르면 결정론이 깨지고 `rts_tests`가 창 없이 돌지 못한다. 화면 표시용 부수효과(마커 등)는 input 계층에 둔다(`IssueMoveCommand`는 bool만 반환).
+- **`rts_core`는 창 없이 동작해야 한다.** `src/core/`에서 raylib는 타입(`Vector2`, `Color`)만 쓴다 — 창/입력/시간/난수 API를 부르면 결정론이 깨지고 `rts_tests`가 창 없이 돌지 못한다. 화면 표시용 부수효과(마커 등)는 input 계층에 둔다(입력 계층은 `EnqueueCommand`만 호출).
 - **시뮬레이션은 `dt`(= `FIXED_DT`)만 쓴다.** `GetFrameTime()`, `GetTime()`, `GetMousePosition()`, `IsKeyDown()` 등 raylib 입력/시간 API를 `SimulateTick` 안에서 호출하지 않는다 — 20Hz 결정론이 깨진다. 입력은 input-camera 쪽에서 "명령"으로 만들어 유닛 상태에 넣는다.
 - 위치를 바꾸기 전에 반드시 `previousPosition = position`을 먼저 저장한다(렌더 보간 계약). 새로 "움직이는" 시각 상태(회전, 체력바 등)를 추가하면 같은 previous/current 쌍 패턴을 따르고 rendering 에이전트에 알린다.
 - 시뮬레이션 안에서 `rand()`/`GetRandomValue()` 같은 비결정적 난수를 쓰지 않는다. 필요하면 시드를 고정한 자체 PRNG를 상태로 둔다(현재 동일 좌표 분리에 쓰는 황금각 방식처럼).

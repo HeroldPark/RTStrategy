@@ -23,16 +23,33 @@ constexpr float SEPARATION_MARGIN  = 4.0f;    // 유닛 사이 최소 여유 (�
 constexpr float SEPARATION_SPEED   = 120.0f;  // 겹쳤을 때 밀어내는 최대 속도
 constexpr float FORMATION_SPACING  = UNIT_RADIUS * 2.0f + 8.0f; // 이동 대형 간격
 constexpr int   INITIAL_UNIT_COUNT = 8;
+constexpr float WAYPOINT_RADIUS    = UNIT_RADIUS; // 중간 경유지는 이만큼 가까워지면 다음 지점으로 넘어간다
+constexpr int   DEBUG_SPAWN_COUNT  = 100;     // F2 한 번에 생성하는 유닛 수 (성능 확인용)
+
+// --- 맵 / 경로탐색 ---
+constexpr float TILE_SIZE           = 40.0f; // 타일 한 변 (월드 단위)
+constexpr int   MAX_PATHS_PER_TICK  = 8;     // 한 틱에 계산하는 개별 경로 수
+constexpr int   STUCK_TICKS         = 20;    // 이만큼 제자리면 경로를 다시 계산
+
+// --- 전투 / 경제 (비용·능력치 같은 밸런스 값은 core/rules.h + assets/data/rules.json) ---
+constexpr float AGGRO_RANGE      = 220.0f; // 자동으로 적을 발견하는 거리
+constexpr float INTERACT_MARGIN  = 10.0f;  // 건물/광산에 "붙었다"고 보는 여유
+constexpr int   ACQUIRE_INTERVAL = 4;      // 적 탐색 주기 (틱)
+constexpr float AUTO_GATHER_RANGE = 600.0f; // 건설을 마친 일꾼이 다시 캐러 가는 거리
+constexpr int   MAX_QUEUE        = 5;      // 건물의 생산 대기열 길이
 
 // --- 카메라 ---
 constexpr float CAMERA_PAN_SPEED = 520.0f; // zoom 1.0 기준 이동 속도 (월드 단위/초)
 constexpr float CAMERA_MIN_ZOOM  = 0.35f;
 constexpr float CAMERA_MAX_ZOOM  = 3.0f;
 constexpr float ZOOM_STEP        = 1.12f;  // 휠 1칸당 줌 배율
+constexpr float EDGE_SCROLL_PX   = 8.0f;   // 화면 가장자리 스크롤 폭
 
 // --- 입력 / 선택 ---
 constexpr float CLICK_DRAG_THRESHOLD_PX = 6.0f; // 이보다 적게 움직이면 "클릭", 크면 "드래그 박스"
 constexpr float CLICK_PADDING_PX        = 4.0f; // 클릭 판정 여유 (화면 픽셀, 줌으로 보정)
+
+constexpr float DOUBLE_TAP_TIME         = 0.35f; // 그룹 번호를 이 시간(초) 안에 두 번 누르면 카메라 이동
 
 // --- 표시 요소 ---
 constexpr float MOVE_MARKER_LIFETIME = 1.5f;  // 도착 지점 마커가 보이는 시간 (초)

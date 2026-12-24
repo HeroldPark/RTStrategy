@@ -10,6 +10,6 @@ namespace rts
 //  - 4x MSAA 상태에서 실패하면 RTS_NO_MSAA=1로 자기 자신을 다시 실행(execv)
 //  - 그래도 실패하면 안내 메시지를 출력하고 종료 코드 1로 끝낸다
 // argv는 재실행에 쓰이므로 main()의 argv를 그대로 넘긴다.
-void InitGameWindow(char* argv[]);
+void InitGameWindow(char* argv[], int width, int height);
 
 } // namespace rts

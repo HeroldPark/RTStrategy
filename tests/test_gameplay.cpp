@@ -1,0 +1,464 @@
+// ============================================================================
+//  test_gameplay.cpp - 맵/경로탐색, 전투, 경제/생산, AI/승패 테스트
+// ============================================================================
+#include "test_framework.h"
+#include "test_helpers.h"
+
+#include "core/ai.h"
+#include "core/match.h"
+#include "core/pathfinding.h"
+
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+namespace
+{
+
+// 문자열 그림으로 맵을 만든다 ('#' 벽)
+TileMap Draw(std::initializer_list<const char*> rows)
+{
+    TileMap map = MakeTileMap(static_cast<int>(std::strlen(*rows.begin())), static_cast<int>(rows.size()));
+    int y = 0;
+    for (const char* row : rows)
+    {
+        for (int x = 0; row[x] != '\0'; ++x) map.walls[y * map.width + x] = (row[x] == '#') ? 1 : 0;
+        ++y;
+    }
+    return map;
+}
+
+Vector2 At(const TileMap& map, int x, int y) { return map.CenterOf(TileCoord{ x, y }); }
+
+World Field(int width, int height)
+{
+    World world;
+    world.map = MakeTileMap(width, height);
+    return world;
+}
+
+int CountKind(const World& world, UnitKind kind, int team)
+{
+    int n = 0;
+    for (const Unit& u : world.units)
+        if (u.alive && u.kind == kind && u.team == team) ++n;
+    return n;
+}
+
+bool InWall(const World& world, const Unit& u)
+{
+    return !CircleClear(world.map, u.position, u.radius - 1.0f);
+}
+
+MapData DefaultMap()
+{
+    std::ifstream file(std::string(RTS_ASSET_DIR) + "/maps/default.txt");
+    std::ostringstream text;
+    text << file.rdbuf();
+    MapData     data;
+    std::string error;
+    if (!ParseMap(text.str(), data, error)) std::printf("    map error: %s\n", error.c_str());
+    return data;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// 단계 2: 맵 / 경로탐색
+// ---------------------------------------------------------------------------
+TEST(Map_ParseReadsTilesAndRejectsBadInput)
+{
+    MapData data;
+    std::string error;
+    CHECK(ParseMap("1..#\n....\n.$.2\n", data, error));
+    CHECK(data.map.width == 4 && data.map.height == 3);
+    CHECK(data.map.IsWall(3, 0));
+    CHECK(data.mines.size() == 1 && data.mines[0].x == 1);
+    CHECK(data.starts[1].x == 3 && data.starts[1].y == 2);
+
+    CHECK(!ParseMap("1.\n.2.\n", data, error));
+    CHECK(!ParseMap("1x\n.2\n", data, error));
+    CHECK(!ParseMap("..\n.2\n", data, error));
+}
+
+TEST(Path_GoesAroundWall)
+{
+    const TileMap map = Draw({ "..........",
+                               "....#.....",
+                               "....#.....",
+                               "....#.....",
+                               "....#.....",
+                               "..........", });
+    const PathResult route = FindPath(map, At(map, 1, 2), At(map, 8, 2), UNIT_RADIUS);
+    CHECK(route.reached);
+    CHECK(route.points.size() >= 2); // 직선이 아니다
+
+    Vector2 from = At(map, 1, 2);
+    for (Vector2 p : route.points)
+    {
+        CHECK(LineClear(map, from, p, UNIT_RADIUS * 0.9f));
+        from = p;
+    }
+    CHECK_NEAR(from.x, At(map, 8, 2).x, 1e-3);
+}
+
+TEST(Path_UnreachableGoalEndsNearby)
+{
+    const TileMap map = Draw({ ".......",
+                               "...###.",
+                               "...#.#.",
+                               "...###.",
+                               ".......", });
+    const Vector2 goal = At(map, 4, 2);
+    const PathResult route = FindPath(map, At(map, 0, 2), goal, UNIT_RADIUS);
+    CHECK(!route.reached);
+    CHECK(!route.points.empty());
+    CHECK(Dist(route.points.back(), goal) <= TILE_SIZE * 2.0f + 1.0f);
+}
+
+TEST(Move_UnreachableDestinationStopsAtClosestSpot)
+{
+    World world;
+    world.map = Draw({ ".......",
+                       "...###.",
+                       "...#.#.",
+                       "...###.",
+                       ".......", });
+    SpawnUnit(world, At(world.map, 0, 2));
+    EnqueueCommand(world, Command::Move(AliveUnits(world), At(world.map, 4, 2)));
+    RunTicks(world, 100);
+
+    const Unit& u = world.units[0];
+    CHECK(!InWall(world, u));
+    CHECK(Dist(u.position, u.target) <= ARRIVE_RADIUS + 0.5f);
+    CHECK(Dist(u.position, At(world.map, 4, 2)) <= TILE_SIZE * 2.0f + 1.0f);
+}
+
+TEST(Move_BlockedDestinationUsesNearestOpenTile)
+{
+    World world;
+    world.map = Draw({ ".....", "..#..", "....." });
+    SpawnUnit(world, At(world.map, 0, 1));
+    EnqueueCommand(world, Command::Move(AliveUnits(world), At(world.map, 2, 1)));
+    RunTicks(world, 60);
+    CHECK(!InWall(world, world.units[0]));
+    CHECK(Dist(world.units[0].position, At(world.map, 2, 1)) <= TILE_SIZE + 1.0f);
+}
+
+TEST(Move_GroupPassesNarrowGapWithoutEnteringWalls)
+{
+    World world;
+    world.map = Draw({ "............#............",
+                       "............#............",
+                       "............#............",
+                       "............#............",
+                       "............#............",
+                       "............#............",
+                       ".........................",
+                       "............#............",
+                       "............#............",
+                       "............#............",
+                       "............#............",
+                       "............#............", });
+    for (int i = 0; i < 12; ++i)
+        SpawnUnit(world, At(world.map, 2 + i % 4, 1 + i / 4));
+    EnqueueCommand(world, Command::Move(AliveUnits(world), At(world.map, 19, 2)));
+
+    for (int t = 0; t < 20 * 20; ++t)
+    {
+        SimulateTick(world, FIXED_DT);
+        for (const Unit& u : world.units) CHECK(world.map.Passable(world.map.TileAt(u.position).x,
+                                                                  world.map.TileAt(u.position).y));
+    }
+    for (const Unit& u : world.units) CHECK(Dist(u.position, u.target) <= 4.0f);
+}
+
+TEST(Move_PushedUnitDoesNotEnterWall)
+{
+    // 벽에 붙은 유닛을 위치 고수 유닛이 벽 쪽으로 밀어낸다
+    World world;
+    world.map = Draw({ ".....", ".....", "#####" });
+    const float wallTop = world.map.origin.y + 2 * TILE_SIZE;
+    SpawnUnit(world, Vector2{ 0.0f, wallTop - UNIT_RADIUS - 8.0f });
+    SpawnUnit(world, Vector2{ 0.0f, wallTop - UNIT_RADIUS });
+    EnqueueCommand(world, Command::Hold({ HandleOf(world, 0) }));
+    RunTicks(world, 60);
+    CHECK(world.units[1].position.y <= wallTop - UNIT_RADIUS + 0.01f);
+}
+
+TEST(Path_RequestsAreLimitedPerTick)
+{
+    // 리더 경로에 합류할 수 없는 유닛 100기가 한꺼번에 경로를 요청한다
+    World world = Field(60, 20);
+    for (int y = 0; y < 18; ++y) world.map.walls[y * 60 + 30] = 1;
+    for (int i = 0; i < 100; ++i)
+    {
+        SpawnUnit(world, At(world.map, 2 + i % 10, 2 + i / 10));
+        Unit& u = world.units.back();
+        SetTarget(u, At(world.map, 50, 5).x, At(world.map, 50, 5).y);
+    }
+    SimulateTick(world, FIXED_DT);
+    int waiting = 0;
+    for (const Unit& u : world.units) waiting += u.needsPath ? 1 : 0;
+    CHECK(waiting == 100 - MAX_PATHS_PER_TICK);
+
+    // 나머지도 차례로 처리돼 모두 출발한다 (붐비면 다시 요청할 수는 있다)
+    const std::vector<Unit> before = world.units;
+    RunTicks(world, 100 / MAX_PATHS_PER_TICK + 2);
+    for (std::size_t i = 0; i < before.size(); ++i)
+        CHECK(Dist(world.units[i].position, before[i].position) > 1.0f);
+}
+
+// ---------------------------------------------------------------------------
+// 단계 3: 전투
+// ---------------------------------------------------------------------------
+TEST(Combat_NoAttackOutOfRangeWhenHolding)
+{
+    World world = MakeWorld({ { 0.0f, 0.0f } });
+    SpawnUnit(world, Vector2{ 150.0f, 0.0f }, UnitKind::Worker, TEAM_ENEMY);
+    EnqueueCommand(world, Command::Hold({ HandleOf(world, 0) }));
+    RunTicks(world, 40);
+    CHECK(world.units[1].hp == StatsOf(UnitKind::Worker).maxHp);
+    CHECK_NEAR(world.units[0].position.x, 0.0f, 1e-4);
+}
+
+TEST(Combat_CooldownLimitsDamage)
+{
+    World world = MakeWorld({ { 0.0f, 0.0f } });
+    SpawnUnit(world, Vector2{ 60.0f, 0.0f }, UnitKind::Soldier, TEAM_ENEMY);
+    EnqueueCommand(world, Command::Hold({ HandleOf(world, 1) }));
+    const KindStats& s = StatsOf(UnitKind::Soldier);
+
+    RunTicks(world, s.cooldownTicks);
+    CHECK(world.units[1].hp == s.maxHp - s.damage); // 한 번만
+    RunTicks(world, s.cooldownTicks);
+    CHECK(world.units[1].hp == s.maxHp - s.damage * 2);
+}
+
+TEST(Combat_RetargetsAfterTargetDies)
+{
+    World world = MakeWorld({ { 0.0f, 0.0f } });
+    const UnitHandle first  = SpawnUnit(world, Vector2{ 60.0f, 0.0f }, UnitKind::Worker, TEAM_ENEMY);
+    const UnitHandle second = SpawnUnit(world, Vector2{ 0.0f, 150.0f }, UnitKind::Worker, TEAM_ENEMY);
+    EnqueueCommand(world, Command::Attack({ HandleOf(world, 0) }, first));
+    RunTicks(world, 20 * 15);
+    CHECK(Resolve(world, first) == nullptr);
+    CHECK(Resolve(world, second) == nullptr);
+}
+
+TEST(Combat_AttackMoveEngagesButMoveDoesNot)
+{
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        World world = MakeWorld({ { 0.0f, 0.0f } });
+        const UnitHandle enemy = SpawnUnit(world, Vector2{ 300.0f, 90.0f }, UnitKind::Worker, TEAM_ENEMY);
+        const auto mine = std::vector<UnitHandle>{ HandleOf(world, 0) };
+        EnqueueCommand(world, pass == 0 ? Command::Move(mine, Vector2{ 700.0f, 0.0f })
+                                        : Command::AttackMove(mine, Vector2{ 700.0f, 0.0f }));
+        RunTicks(world, 20 * 15);
+        CHECK((Resolve(world, enemy) == nullptr) == (pass == 1));
+        CHECK(Dist(world.units[0].position, Vector2{ 700.0f, 0.0f }) <= WAYPOINT_RADIUS + 1.0f);
+    }
+}
+
+TEST(Command_CannotControlOtherTeam)
+{
+    World world = MakeWorld({ { 0.0f, 0.0f } });
+    const UnitHandle enemy = SpawnUnit(world, Vector2{ 1000.0f, 0.0f }, UnitKind::Soldier, TEAM_ENEMY);
+    Command move = Command::Move({ enemy }, Vector2{ 500.0f, 0.0f });
+    move.team = TEAM_PLAYER;
+    EnqueueCommand(world, move);
+    RunTicks(world, 5);
+    CHECK_NEAR(Resolve(world, enemy)->position.x, 1000.0f, 1e-4);
+}
+
+TEST(Combat_TenVersusTenEndsAndIsDeterministic)
+{
+    auto run = []() {
+        World world = CreateSandbox();
+        std::vector<UnitHandle> left, right;
+        for (std::uint32_t i = 0; i < world.units.size(); ++i)
+            (world.units[i].team == TEAM_PLAYER ? left : right).push_back(HandleOf(world, i));
+        EnqueueCommand(world, Command::AttackMove(left, Vector2{ 300.0f, 0.0f }));
+        EnqueueCommand(world, Command::AttackMove(right, Vector2{ -300.0f, 0.0f }));
+        RunTicks(world, 20 * 60);
+        return world;
+    };
+    const World a = run();
+    const World b = run();
+    CHECK(CountKind(a, UnitKind::Soldier, TEAM_PLAYER) == 0 || CountKind(a, UnitKind::Soldier, TEAM_ENEMY) == 0);
+    CHECK(a.units.size() == b.units.size());
+    for (size_t i = 0; i < a.units.size(); ++i)
+    {
+        CHECK(a.units[i].alive == b.units[i].alive);
+        CHECK(a.units[i].hp == b.units[i].hp);
+        CHECK(std::memcmp(&a.units[i].position, &b.units[i].position, sizeof(Vector2)) == 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 단계 4: 경제 / 생산
+// ---------------------------------------------------------------------------
+TEST(Economy_WorkerGathersAndDeposits)
+{
+    World world = Field(30, 12);
+    SpawnStructure(world, UnitKind::Base, TEAM_PLAYER, 2, 4);
+    const UnitHandle mine = SpawnStructure(world, UnitKind::Mine, TEAM_NEUTRAL, 9, 4);
+    const UnitHandle worker = SpawnUnit(world, At(world.map, 7, 5), UnitKind::Worker);
+    EnqueueCommand(world, Command::Gather({ worker }, mine));
+
+    RunTicks(world, 20 * 20);
+    CHECK(world.minerals[TEAM_PLAYER] >= GetRules().carryAmount * 3);
+    CHECK(world.minerals[TEAM_PLAYER] % GetRules().carryAmount == 0);
+    // 광산에서 빠진 양 = 반납한 양 + 들고 있는 양
+    CHECK(GetRules().mineAmount - Resolve(world, mine)->resources ==
+          world.minerals[TEAM_PLAYER] + Resolve(world, worker)->carrying);
+}
+
+TEST(Economy_TrainTakesBuildTimeAndCost)
+{
+    World world = Field(20, 20);
+    const UnitHandle base = SpawnStructure(world, UnitKind::Base, TEAM_PLAYER, 8, 8);
+    world.minerals[TEAM_PLAYER] = 120;
+    EnqueueCommand(world, Command::Train(base, UnitKind::Worker));
+
+    RunTicks(world, StatsOf(UnitKind::Worker).buildTicks - 1);
+    CHECK(world.minerals[TEAM_PLAYER] == 70);
+    CHECK(CountKind(world, UnitKind::Worker, TEAM_PLAYER) == 0);
+    SimulateTick(world, FIXED_DT);
+    CHECK(CountKind(world, UnitKind::Worker, TEAM_PLAYER) == 1);
+}
+
+TEST(Economy_NoMineralsOrSupplyBlocksTraining)
+{
+    World world = Field(30, 20);
+    const UnitHandle base = SpawnStructure(world, UnitKind::Base, TEAM_PLAYER, 8, 8);
+    world.minerals[TEAM_PLAYER] = StatsOf(UnitKind::Worker).cost - 1;
+    EnqueueCommand(world, Command::Train(base, UnitKind::Worker));
+    SimulateTick(world, FIXED_DT);
+    CHECK(Resolve(world, base)->queue.empty());
+
+    world.minerals[TEAM_PLAYER] = 1000;
+    const int cap = StatsOf(UnitKind::Base).supplyProvided;
+    for (int i = 0; i < cap - 1; ++i) SpawnUnit(world, At(world.map, 1 + i, 2), UnitKind::Worker);
+    EnqueueCommand(world, Command::Train(base, UnitKind::Worker));
+    EnqueueCommand(world, Command::Train(base, UnitKind::Worker)); // 대기열도 인구를 차지한다
+    SimulateTick(world, FIXED_DT);
+    CHECK(Resolve(world, base)->queue.size() == 1);
+    CHECK(SupplyUsed(world, TEAM_PLAYER) == cap);
+}
+
+TEST(Economy_BuildBlocksTilesAndCompletes)
+{
+    World world = Field(30, 12);
+    const UnitHandle worker = SpawnUnit(world, At(world.map, 3, 5), UnitKind::Worker);
+    world.minerals[TEAM_PLAYER] = 200;
+    const Vector2 site{ world.map.origin.x + 11.0f * TILE_SIZE, world.map.origin.y + 6.0f * TILE_SIZE };
+    EnqueueCommand(world, Command::Build({ worker }, UnitKind::Depot, site));
+    SimulateTick(world, FIXED_DT);
+    CHECK(world.minerals[TEAM_PLAYER] == 100);
+    CHECK(!world.map.Passable(10, 5) && !world.map.Passable(11, 6));
+    CHECK(BuildError(world, TEAM_PLAYER, UnitKind::Depot, site) != nullptr);
+    CHECK(SupplyCap(world, TEAM_PLAYER) == 0); // 공사 중에는 인구를 주지 않는다
+
+    RunTicks(world, StatsOf(UnitKind::Depot).buildTicks + 20 * 5);
+    CHECK(CountKind(world, UnitKind::Depot, TEAM_PLAYER) == 1);
+    CHECK(SupplyCap(world, TEAM_PLAYER) == StatsOf(UnitKind::Depot).supplyProvided);
+}
+
+TEST(Economy_BuilderReturnsToMining)
+{
+    World world = Field(30, 12);
+    SpawnStructure(world, UnitKind::Base, TEAM_PLAYER, 2, 4);
+    SpawnStructure(world, UnitKind::Mine, TEAM_NEUTRAL, 9, 4);
+    const UnitHandle worker = SpawnUnit(world, At(world.map, 7, 5), UnitKind::Worker);
+    world.minerals[TEAM_PLAYER] = 100;
+    const Vector2 site{ world.map.origin.x + 15.0f * TILE_SIZE, world.map.origin.y + 6.0f * TILE_SIZE };
+    EnqueueCommand(world, Command::Build({ worker }, UnitKind::Depot, site));
+    RunTicks(world, StatsOf(UnitKind::Depot).buildTicks + 20 * 20);
+    CHECK(Resolve(world, worker)->order == UnitOrder::Gather);
+    CHECK(world.minerals[TEAM_PLAYER] > 0);
+}
+
+TEST(Economy_BuildingChangesPathsOfMovingUnits)
+{
+    World world = Field(30, 12);
+    const UnitHandle walker = SpawnUnit(world, At(world.map, 2, 6));
+    EnqueueCommand(world, Command::Move({ walker }, At(world.map, 25, 6)));
+    RunTicks(world, 10);
+    SpawnStructure(world, UnitKind::Barracks, TEAM_PLAYER, 12, 5); // 가는 길을 막는다
+    RunTicks(world, 20 * 15);
+    CHECK(Dist(Resolve(world, walker)->position, At(world.map, 25, 6)) <= 4.0f);
+}
+
+TEST(Economy_RallyPointReceivesNewUnit)
+{
+    World world = Field(30, 12);
+    const UnitHandle base = SpawnStructure(world, UnitKind::Base, TEAM_PLAYER, 2, 4);
+    const UnitHandle mine = SpawnStructure(world, UnitKind::Mine, TEAM_NEUTRAL, 9, 4);
+    world.minerals[TEAM_PLAYER] = 50;
+    EnqueueCommand(world, Command::Rally({ base }, Resolve(world, mine)->position));
+    EnqueueCommand(world, Command::Train(base, UnitKind::Worker));
+    RunTicks(world, StatsOf(UnitKind::Worker).buildTicks + 20 * 20);
+    CHECK(world.minerals[TEAM_PLAYER] > 0); // 집결 지점이 광산이면 채집을 시작한다
+}
+
+// ---------------------------------------------------------------------------
+// 단계 5: 승패 / AI
+// ---------------------------------------------------------------------------
+TEST(Victory_WhenEnemyBaseDestroyed)
+{
+    World world = Field(30, 12);
+    world.matchActive = true;
+    SpawnStructure(world, UnitKind::Base, TEAM_PLAYER, 2, 4);
+    const UnitHandle enemy = SpawnStructure(world, UnitKind::Base, TEAM_ENEMY, 20, 4);
+    SimulateTick(world, FIXED_DT);
+    CHECK(world.winner == 0);
+    RemoveUnit(world, enemy);
+    SimulateTick(world, FIXED_DT);
+    CHECK(world.winner == TEAM_PLAYER);
+}
+
+TEST(Map_DefaultIsConnected)
+{
+    const World world = CreateMatch(DefaultMap());
+    Vector2 bases[3]{};
+    for (const Unit& u : world.units)
+        if (u.alive && u.kind == UnitKind::Base) bases[u.team] = u.position;
+    for (const Unit& u : world.units)
+    {
+        if (!u.alive || u.kind != UnitKind::Mine) continue;
+        // 광산 바로 아래 칸까지 양 팀 본진에서 갈 수 있어야 한다
+        const Vector2 below = NearestPassable(world.map, Vector2{ u.position.x, u.position.y + TILE_SIZE * 1.5f },
+                                              UNIT_RADIUS);
+        for (int team = 1; team <= 2; ++team)
+            CHECK(FindPath(world.map, bases[team], below, UNIT_RADIUS).reached);
+    }
+}
+
+TEST(Ai_VersusAiFinishesWithSameWinner)
+{
+    auto run = [](std::uint64_t& ticks) {
+        World world = CreateMatch(DefaultMap());
+        AiState a(TEAM_PLAYER, 7u);
+        AiState b(TEAM_ENEMY, 1234u);
+        const std::uint64_t limit = 20 * 60 * 40; // 40분
+        while (world.winner == 0 && world.tick < limit)
+        {
+            UpdateAi(world, a);
+            UpdateAi(world, b);
+            SimulateTick(world, FIXED_DT);
+        }
+        ticks = world.tick;
+        return world.winner;
+    };
+
+    std::uint64_t ticksA = 0, ticksB = 0;
+    const int first  = run(ticksA);
+    const int second = run(ticksB);
+    std::printf("    AI vs AI: winner %d after %.1f min (game time)\n", first, ticksA * FIXED_DT / 60.0);
+    CHECK(first == TEAM_PLAYER || first == TEAM_ENEMY);
+    CHECK(first == second);
+    CHECK(ticksA == ticksB);
+}

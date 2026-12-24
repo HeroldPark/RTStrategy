@@ -5,7 +5,7 @@
 #   Release 빌드 + 단위 테스트(실패 시 중단) (별도 build-release/ 디렉터리 — 개발용 build/는 건드리지 않음)를 만들고
 #   실행 파일 + 실행 스크립트 + 안내문을 묶어
 #   dist/rts_starter-<버전>-linux-x86_64.tar.gz 를 생성한 뒤,
-#   번들 내용(rts_starter, assets/, run.sh, README.txt)을 ~/rts 아래로 복사한다.
+#   번들 내용(rts_starter, assets/, run.sh, README.txt, MANUAL.md)을 ~/rts 아래로 복사한다.
 #
 #   - raylib는 정적 링크, libstdc++/libgcc도 정적 링크해 배포 대상 PC의
 #     GCC 버전에 덜 의존하도록 한다. (glibc는 동적 — 빌드한 Ubuntu와 같거나 더 최신 배포판 필요)
@@ -44,7 +44,8 @@ rm -rf "${STAGE}"
 mkdir -p "${STAGE}"
 install -m 755 "${BUILD_DIR}/rts_starter" "${STAGE}/rts_starter"
 strip "${STAGE}/rts_starter"
-cp -r "${ROOT}/assets" "${STAGE}/assets"   # HUD 폰트(NotoSans, OFL 라이선스 포함) — 실행 파일 옆에 있어야 함
+cp -r "${ROOT}/assets" "${STAGE}/assets"   # 폰트(+OFL), 그림, 소리, 맵, 밸런스 데이터 — 실행 파일 옆에 있어야 함
+cp "${ROOT}/docs/5. 사용자 설명서.md" "${STAGE}/MANUAL.md"
 GLIBC_MIN="$(objdump -T "${STAGE}/rts_starter" | grep -oE 'GLIBC_[0-9.]+' | sed 's/GLIBC_//' | sort -Vu | tail -1)"
 
 cat > "${STAGE}/run.sh" <<'RUN'
@@ -73,7 +74,15 @@ if [[ "${KEEP_DISPLAY}" == 0 && -S /tmp/.X11-unix/X0 ]]; then
     export DISPLAY=:0
     unset LIBGL_ALWAYS_INDIRECT
 fi
-exec ./rts_starter
+# WSL2: 기본값은 소프트웨어 렌더링(llvmpipe)이 잡히는 경우가 있어 GPU(D3D12) 드라이버를 지정한다
+if [[ -e /dev/dxg && -z "${GALLIUM_DRIVER:-}" && -z "${LIBGL_ALWAYS_SOFTWARE:-}" ]]; then
+    export GALLIUM_DRIVER=d3d12
+fi
+# SSH 터미널에는 WSLg의 소리 서버 주소가 없다
+if [[ -z "${PULSE_SERVER:-}" && -S /mnt/wslg/PulseServer ]]; then
+    export PULSE_SERVER=unix:/mnt/wslg/PulseServer
+fi
+exec ./rts_starter "$@"
 RUN
 chmod 755 "${STAGE}/run.sh"
 
@@ -93,22 +102,15 @@ RTStrategy ${VERSION} (build ${GIT_HASH}, $(date +%Y-%m-%d))
   → 게임 창은 MobaXterm 안이 아니라 Windows 바탕화면에 뜹니다.
 
 [필요 런타임 패키지 - Ubuntu/Debian]
-  sudo apt install -y libgl1 libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6
+  sudo apt install -y libgl1 libgl1-mesa-dri libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6 libpulse0
   glibc ${GLIBC_MIN} 이상 필요 (빌드 환경 기준, 예: Ubuntu 24.04 이상).
   WSL2에서는 WSLg(Windows 11 또는 Windows 10 21H2 이상)가 필요합니다.
 
-[폰트]
-  HUD 폰트: assets/fonts/NotoSans-Regular.ttf (SIL Open Font License 1.1, assets/fonts/OFL.txt)
-  assets/ 폴더가 없으면 raylib 기본 폰트로 표시됩니다.
+[게임 방법과 조작법]
+  MANUAL.md를 보세요. 게임 중에는 F1.
 
-[조작법]
-  마우스 왼쪽 클릭        유닛 선택 (빈 땅 클릭 시 선택 해제)
-  마우스 왼쪽 드래그      박스 안의 유닛 모두 선택
-  Shift + 클릭/드래그     기존 선택에 추가 (클릭은 토글)
-  마우스 오른쪽 클릭      선택 유닛 이동 (대형 배치)
-  W A S D / 방향키        카메라 이동
-  마우스 휠               커서 기준 줌
-  Esc                     종료
+[폰트]
+  assets/fonts/NanumGothic.ttf (SIL Open Font License 1.1, assets/fonts/OFL.txt)
 TXT
 
 echo "[3/4] 압축 (${DIST_DIR}/${NAME}.tar.gz)"
@@ -119,7 +121,8 @@ if [[ -n "${INSTALL_DIR}" ]]; then
     echo "[4/4] 복사 (${INSTALL_DIR})"
     # 번들 파일만 덮어쓴다 — 디렉터리 안의 다른 파일(사용자가 둔 파일 등)은 지우지 않는다.
     mkdir -p "${INSTALL_DIR}"
-    cp -f "${STAGE}/rts_starter" "${STAGE}/run.sh" "${STAGE}/README.txt" "${INSTALL_DIR}/"
+    cp -f "${STAGE}/rts_starter" "${STAGE}/run.sh" "${STAGE}/README.txt" "${STAGE}/MANUAL.md" "${INSTALL_DIR}/"
+    rm -f "${INSTALL_DIR}/assets/fonts/NotoSans-Regular.ttf"   # 0.x의 HUD 폰트
     cp -rf "${STAGE}/assets" "${INSTALL_DIR}/"
 else
     echo "[4/4] 복사 생략 (INSTALL_DIR 비어 있음)"

@@ -7,22 +7,18 @@
 // ============================================================================
 #pragma once
 
-#include "core/unit.h"
-
-#include <vector>
+#include "core/world.h"
 
 namespace rts
 {
 
-// 월드 원점 주변에 INITIAL_UNIT_COUNT(8)기를 4 x 2로 배치한다 (윗줄 하늘색, 아랫줄 주황색).
-std::vector<Unit> CreateInitialUnits();
+// 월드 원점 주변에 INITIAL_UNIT_COUNT(8)기를 4 x 2로 배치한다 (맵 없음, 테스트용).
+World CreateInitialWorld();
 
-// 한 틱 진행: 목표 추종(seek) -> separation steering -> UNIT_MAX_SPEED 제한 -> 위치 적분.
+// 한 틱 진행:
+//   명령 적용 -> 행동 결정(교전/채집/건설) -> 경로 계산(틱당 제한) -> 이동 + separation + 벽 충돌
+//   -> 공격/사망 -> 채집/건설/생산 -> 승패 판정 -> world.tick 증가
 // 각 유닛의 previousPosition은 이동 전에 갱신된다(렌더 보간 계약).
-void SimulateTick(std::vector<Unit>& units, float dt);
-
-// 선택된 유닛들에게 worldTarget을 중심으로 한 격자 대형 슬롯을 목표로 배분한다.
-// 선택된 유닛이 없으면 아무것도 바꾸지 않고 false를 반환한다.
-bool IssueMoveCommand(std::vector<Unit>& units, Vector2 worldTarget);
+void SimulateTick(World& world, float dt);
 
 } // namespace rts

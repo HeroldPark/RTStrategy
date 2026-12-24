@@ -65,7 +65,7 @@ void InstallInitCrashHandler(bool enable)
 
 } // namespace
 
-void InitGameWindow(char* argv[])
+void InitGameWindow(char* argv[], int width, int height)
 {
     const bool useMsaa = (std::getenv("RTS_NO_MSAA") == nullptr);
     unsigned int windowFlags = FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT;
@@ -77,7 +77,7 @@ void InitGameWindow(char* argv[])
     if (useMsaa) setenv("RTS_NO_MSAA", "1", 1); // 핸들러에서 재실행할 때 상속될 환경 (핸들러 안에서 setenv는 안전하지 않음)
     InstallInitCrashHandler(true);
 
-    InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Raylib RTS Starter");
+    InitWindow(width, height, "Raylib RTS Starter");
 
     InstallInitCrashHandler(false);
     unsetenv("RTS_NO_MSAA");
