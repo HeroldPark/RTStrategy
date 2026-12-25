@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Minimal RTS engine starter in C++17 on raylib 5.5, targeting WSL2 Ubuntu (WSLg for the window). The code is split into small modules under `src/`. The build produces the game `rts_starter`, a window-free simulation library `rts_core`, and the unit-test executable `rts_tests`.
+Minimal **3D** RTS engine starter in C++17 on raylib 5.5, targeting WSL2 Ubuntu (WSLg for the window). The code is split into small modules under `src/`. The build produces the game `rts_starter`, a window-free simulation library `rts_core`, and the unit-test executable `rts_tests`.
 
 ## Commands
 
@@ -52,37 +52,42 @@ bash scripts/package.sh
 | File | Contents | Target |
 | --- | --- | --- |
 | `core/config.h` | all tuning `constexpr`s (namespace `rts`) | header |
-| `core/math_util.h`, `core/unit.h` | vector helpers, `Unit`, `RenderPositionOf` | header |
+| `core/math_util.h`, `core/unit.h` | vector helpers + **coordinate convention** (`ToRay`/`FromRay`, `XY`/`XYZ`/`GroundDistSq`), `Unit`, `RenderPositionOf` | header |
 | `core/rules.*`, `core/json.*` | balance data loaded from `rules.json` | `rts_core` |
 | `core/visibility.*`, `core/save.*` | fog of war; save/load and replay | `rts_core` |
 | `core/command.h` | `Command` (Move/Stop/Hold/Spawn/Remove) | header |
 | `core/world.h/.cpp` | `World` (map, unit slots, command queue, minerals), spawn/remove/`Resolve`, supply/train/build checks | `rts_core` |
-| `core/tilemap.h/.cpp` | `TileMap`, passability/line-of-sight/wall push-out, `ParseMap` | `rts_core` |
+| `core/tilemap.h/.cpp` | `TileMap` (walls + per-tile elevation `levels`), passability/cliffs (`StepBlocked`)/terrain height (`CornerHeight`, `HeightAt`)/line-of-sight/wall push-out, `ParseMap` | `rts_core` |
 | `core/pathfinding.h/.cpp` | A* on tiles with string-pulling | `rts_core` |
 | `core/spatial_grid.h/.cpp` | uniform spatial hash (separation, target search) | `rts_core` |
 | `core/simulation.h/.cpp` | `SimulateTick`: commands, behaviors, movement, combat, construction, production, victory | `rts_core` |
 | `core/ai.h/.cpp`, `core/match.h/.cpp` | computer player; match/sandbox setup | `rts_core` |
-| `input/input.h/.cpp`, `input/ui.h/.cpp` | camera, selection, control groups, command input; button/minimap layout shared with render | `rts_starter` |
-| `render/render.*`, `render/audio.*` | all `Draw*` functions, HUD, menus; sound effects | `rts_starter` |
+| `input/input.h/.cpp`, `input/ui.h/.cpp` | `RtsCamera` (3D orbit) + `ToCamera3D`/`ScreenRayToGround`, selection, control groups, command input; button/minimap layout shared with render | `rts_starter` |
+| `render/render.*`, `render/strings.*`, `render/audio.*` | all `Draw*` functions, 3D terrain/unit meshes, HUD, menus; Korean/English translation table (`Tr`); sound effects | `rts_starter` |
 | `platform/platform.*`, `platform/settings.*` | window creation + failure fallback; user settings and file I/O | `rts_starter` |
 | `main.cpp` | screen state (menu/playing/paused/result), map file load, accumulator loop | `rts_starter` |
 
 Folders map 1:1 to harness domains. Includes are relative to `src/` (`#include "core/unit.h"`): `rts_core` exports `src` as a PUBLIC include dir. Code in `core/` must never include from `input/`, `render/` or `platform/`.
 
-**`rts_core` must stay window-free.** `core/` code may use raylib *types* (`Vector2`, `Color`) but must not call window, input, time or random APIs (`GetFrameTime`, `GetTime`, `IsKeyDown`, `GetMousePosition`, `GetRandomValue`, …). That keeps it deterministic and lets `rts_tests` run headless. Presentation side effects belong in the input layer. For example, `UpdateGameInput` enqueues a `Command` and sets the `MoveMarker`.
+**Coordinate convention — the easiest thing to get wrong here.** World coordinates in the simulation are `Vector3 { x, y, z }` where **`x`, `y` are the ground plane** (identical in meaning to the 2D era: tilemap indexing, A*, formation slots, separation, wall collision and range checks all run on this plane) and **`z` is height** (up is `+z`). raylib's 3D API is y-up, i.e. `{x, z, y}`. Convert with `ToRay()` / `FromRay()` (`core/math_util.h`) **only at the render/camera boundary** — passing simulation coordinates straight into a raylib 3D call compiles fine and silently scrambles the axes. **`core/` must never use raylib's y-up convention.** When a calculation has to ignore height, use `XY(v)`, `XYZ(ground, z)` and `GroundDistSq(a, b)` rather than open-coding it.
+
+**Terrain elevation.** `TileMap` carries a per-tile level (0…`MAX_TILE_LEVEL`) in `levels`; the actual height is a continuous surface built by bilinearly interpolating tile *corner* heights (`CornerHeight` → `HeightAt`), so slopes are smooth. A unit has no height of its own: `SimulateTick` moves it on the ground plane and then snaps `z` to `HeightAt` every tick. A height difference over `MAX_WALKABLE_STEP` between adjacent tiles is a cliff (`StepBlocked`) and must be rejected in **both** A* neighbor expansion and `LineClear` — blocking only one lets units jump cliffs. Climbing costs `SLOPE_COST`× in A*; standing high multiplies `sight` by `HIGH_GROUND_SIGHT` per level (capped at 2 levels). Elevation is game state (passability, pathing cost, visibility), so `levels` is serialized. Changing terrain means bumping `map.version`. An empty/zero-sized `TileMap` and empty `levels` are flat (unit tests).
+
+**`rts_core` must stay window-free.** `core/` code may use raylib *types* (`Vector2`, `Vector3`, `Color`) but must not call window, input, time or random APIs (`GetFrameTime`, `GetTime`, `IsKeyDown`, `GetMousePosition`, `GetRandomValue`, …). That keeps it deterministic and lets `rts_tests` run headless. Presentation side effects belong in the input layer. For example, `UpdateGameInput` enqueues a `Command` and sets the `MoveMarker`.
 
 **Fixed-tick simulation vs. variable-rate rendering.** This split is the core design:
 - `main()` accumulates frame time (clamped to `MAX_FRAME_TIME`) and runs `UpdateAi` + `SimulateTick(world, FIXED_DT)` once per 1/20 s (frame time × game speed). Simulation logic must use only `dt`/`FIXED_DT`, never `GetFrameTime()`, so it stays deterministic at 20 Hz regardless of FPS.
 - Rendering runs at up to 60 fps and interpolates between `Unit::previousPosition` and `Unit::position` using `alpha = accumulator / FIXED_DT` (`RenderPositionOf`). Any new per-unit visual state that moves must follow the same previous/current pattern. `SimulateTick` has to save `previousPosition` before it moves a unit.
-- Camera panning/zoom and the move-marker timer are presentation state. They update with frame time, outside the tick loop.
+- Camera panning/zoom/rotation, the move-marker timer and the per-unit facing in `RenderCache` are presentation state. They update with frame time, outside the tick loop.
+- Terrain meshes, unit models and the screen-space bar list are render-side caches, never game state.
 
-**Frame order in `main()` while playing:** camera input → fixed ticks → `UpdateGameInput` (commands take effect on the *next* tick) → `DrawWorld` inside `BeginMode2D(camera)` → `DrawHud` (and menus) in screen space.
+**Frame order in `main()` while playing:** camera input → fixed ticks → `UpdateGameInput` (commands take effect on the *next* tick) → `DrawWorld` inside `BeginMode3D(ToCamera3D(camera, map))` → screen-space bars after `EndMode3D` → `DrawHud` (and menus) in screen space.
 
-**Coordinates.** Mouse input is always converted with `GetScreenToWorld2D(mouse, camera)` before it touches world state: click picking, drag-box corners, right-click targets, and zoom-around-cursor all use it. Click padding is in screen pixels and gets divided by zoom. Selection picking uses the *interpolated* render position (that's why `alpha` is passed to `UpdateGameInput`).
+**Camera and mouse→world.** The camera is `RtsCamera { focus, distance, yaw, pitch }`, an orbit camera looking down at a point on the ground. It is described in the same z-up coordinates as the simulation; `ToCamera3D(camera, map)` builds the raylib `Camera3D` and is the *single* place that conversion happens, so render and input always share one projection. Mouse input is always converted with `ScreenRayToGround(camera, map, screen, out)` — a ray/terrain intersection — before it touches world state: click picking, drag-box corners, right-click targets and building placement all use it, which is what makes ground hidden behind a hill unclickable. Panning is screen-relative (it accounts for `yaw`); wheel zoom changes `distance` while keeping the ground point under the cursor fixed. Selection hit-testing projects units to screen space and compares in pixels, so it is independent of zoom, and it uses the *interpolated* render position (that's why `alpha` is passed to `UpdateGameInput`). The minimap stays a top-down 2D view; its viewport indicator is a trapezoid because the camera rotates.
 
 **Commands.** Input (and later AI) never mutates units; it calls `EnqueueCommand`. `SimulateTick` applies commands whose `tick <= world.tick` in insertion order, so initial state + command list reproduces a game. Selection and control groups are input-layer state, not part of `Unit`.
 
-**Movement.** A Move command spreads units over formation slots; `queued` appends to `Unit::waypoints` (user goals). `Unit::path` holds computed nav points to the current goal: direct if `LineClear`, else A*. Group moves share one leader path; the rest queue for `MAX_PATHS_PER_TICK`. Separation neighbors are visited in index order (determinism); workers gathering skip separation, `UnitOrder::Hold` units are never pushed. An empty `TileMap` means no obstacles (used by unit tests).
+**Movement.** A Move command spreads units over formation slots; `queued` appends to `Unit::waypoints` (user goals). `Unit::path` holds computed nav points to the current goal: direct if `LineClear`, else A*. Group moves share one leader path; the rest queue for `MAX_PATHS_PER_TICK`. Separation neighbors are visited in index order (determinism); workers gathering skip separation, `UnitOrder::Hold` units are never pushed. An empty `TileMap` means no obstacles (used by unit tests). **All of this runs on the ground plane only** — height enters as cliffs and slope cost, and `z` is snapped to the terrain afterwards.
 
 **Entities.** Buildings and mines live in the same `World::units` slots as mobile units (`IsStructure`), occupy tiles, and are balanced via `StatsOf(kind)` in `core/unit.h`. `SpawnUnit`/`SpawnStructure` can reallocate the vector: don't hold `Unit*`/`Unit&` across them. Team-stamped commands only affect that team; the AI must act only through commands.
 
@@ -95,12 +100,15 @@ Folders map 1:1 to harness domains. Includes are relative to `src/` (`#include "
 ## Conventions
 
 - Code comments and `README.md` are written in Korean. Match that when editing.
-- On-screen text is Korean. The HUD font (`assets/fonts/NanumGothic.ttf`, loaded by `LoadRenderAssets` in `render/`) is baked with the glyphs in `assets/fonts/charset.txt` (ASCII + KS X 1001 Hangul + a few symbols); a character outside it renders as `?`. Draw text with the `Text`/`TextWidth` helpers in `render.cpp`, not `DrawText`. Don't subset or modify the font file (OFL reserved font name).
+- **Never mix the two coordinate conventions** (see Architecture): simulation is z-up with `x`,`y` as the ground plane; raylib 3D is y-up. Every raylib 3D call takes coordinates through `ToRay()`; nothing in `core/` ever does. Drawing something new in the world means wrapping its coordinates in `ToRay`, and any new world-space position field is a `Vector3` in simulation coordinates.
+- Map files (`assets/maps/*.txt`): `.` ground, `#` wall, `$` mine (2×2 top-left), `1`/`2` team HQ (3×3 top-left), `a`~`j` flat ground at elevation 0~9 (`.` == `a`). Wall/mine/start tiles are pinned to elevation 0. `default.txt` is still effectively flat.
+- On-screen text defaults to Korean but can be switched to English at runtime (`F10` or the top-right language button, `keys.language`, persisted as `language` in `settings.json`); strings go through the translation table `Tr(Language, const char*)` in `src/render/strings.cpp`, with untranslated text falling back to the Korean original. The HUD font (`assets/fonts/NanumGothic.ttf`, loaded by `LoadRenderAssets` in `render/`) is baked with the glyphs in `assets/fonts/charset.txt` (ASCII + KS X 1001 Hangul + a few symbols); a character outside it renders as `?`. Draw text with the `Text`/`TextWidth` helpers in `render.cpp`, not `DrawText`. Don't subset or modify the font file (OFL reserved font name).
 - Sprites, sounds and `charset.txt` are generated by `python3 tools/gen_assets.py`; edit the script, not the outputs.
 - Runtime assets live in `assets/`; a POST_BUILD step copies them next to the binary and `scripts/package.sh` bundles them. Load them relative to `GetApplicationDirectory()`.
 - Balance values (per-kind stats, start resources, AI timing) live in `core/rules.h` with the same defaults in `assets/data/rules.json` (a test checks they match). Engine constants stay in `src/core/config.h`. The README and user manual tables mirror both.
-- `core/save.cpp` serializes every field of `World`/`Unit`/`Command`/`AiState`: when adding a field, add it to `Visit` and bump `kVersion`.
+- `core/save.cpp` serializes every field of `World`/`Unit`/`Command`/`AiState`: when adding a field, add it to `Visit` and bump `kVersion` (currently 3; v3 = the 3D switch — `Vector3` positions, `TileMap::levels`).
 - New simulation behavior gets a test in `tests/test_*.cpp`. A test should fail if the behavior is removed: e.g. checking `previousPosition` needs two ticks, because after one tick it still equals the start position.
+- Any feature addition or user-visible change (controls, settings, menus, balance) must be reflected in both `README.md` (조작법/튜닝 포인트 표 + dev log) and `docs/5. 사용자 설명서.md` (조작법/설정/게임 방법). Update both before calling the work done; don't let one drift ahead of the other.
 
 ## 하네스: RTStrategy 개발
 
@@ -114,8 +122,11 @@ Folders map 1:1 to harness domains. Includes are relative to `src/` (`#include "
 
 | 날짜       | 변경 내용                                                                                             | 대상 | 사유                                           |
 | ---------- | ----------------------------------------------------------------------------------------------------- | ---- | ---------------------------------------------- |
+| 2026-12-25 | 2D → 3D 전환 반영: Architecture에 좌표 규약(xy=지상 평면, z=높이, `ToRay`/`FromRay`는 렌더 경계 전용)과 지형 고도 절 추가, `Camera2D`/`BeginMode2D`/`GetScreenToWorld2D` 전제 서술을 `RtsCamera`/`BeginMode3D`/`ScreenRayToGround`로 교체, Conventions에 좌표 규약·맵 파일 기호(`a`~`j`)·`kVersion` 3 명시 | CLAUDE.md | 축 규약이 이 저장소에서 가장 틀리기 쉬운 부분 |
 | 2026-12-18 | 초기 구성 (5개 에이전트: simulation/input-camera/rendering/build-ops/docs-writer + rtstrategy-dev 오케스트레이터) | 전체 | ../AeroLink 하네스 구조를 본떠 RTStrategy용으로 구축 |
 | 2026-12-18 | `src/` 하위를 도메인 폴더(core/input/render/platform)로 분리, 담당 경로 갱신 | 전체 | 폴더 = 에이전트 담당 영역 1:1 |
+| 2026-12-25 | 기능 추가/변경 시 README.md와 `docs/5. 사용자 설명서.md`를 모두 갱신하도록 Conventions·docs-writer에 규칙 추가 | CLAUDE.md, docs-writer 에이전트/스킬 | 언어 전환 기능 추가 때 사용자 설명서 갱신이 누락됨 |
+| 2026-12-25 | 한글/영어 전환(F10·버튼, `strings.cpp` 번역 표) 반영해 Conventions의 "On-screen text is Korean." 서술 수정 | CLAUDE.md | 사실과 달라진 문장 정정 |
 | 2026-12-24 | 단계 6~8(데이터·저장·연출·1.0) 구조에 맞춰 Architecture·Conventions 갱신 | CLAUDE.md, 도메인 스킬 | 로드맵 1.0.0 |
 | 2026-12-24 | 단계 2~5(맵·전투·경제·AI) 구조에 맞춰 Architecture 갱신 | CLAUDE.md | 로드맵 0.6.0 |
 | 2026-12-24 | 단계 1(명령 큐·핸들) 구조에 맞춰 Architecture·스킬의 함수명 갱신 | CLAUDE.md, simulation/input-camera 스킬 | 로드맵 0.2.0 |

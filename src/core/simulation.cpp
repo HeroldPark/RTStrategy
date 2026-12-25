@@ -20,6 +20,14 @@ constexpr float TARGET_CELL = AGGRO_RANGE + TILE_SIZE * 2.0f; // 적 탐색 격�
 
 float Distance(Vector2 a, Vector2 b) { return std::sqrt(LengthSq(Vec2Sub(a, b))); }
 
+// 높이를 뺀 지상 평면 거리. 도착·경유지·대형 판정은 전부 이것을 쓴다 —
+// 경사면에 서 있다고 해서 목표에서 "멀어진" 것으로 취급하면 안 되기 때문이다.
+// (사거리 판정은 반대로 높이를 포함한다: unit.h의 DistanceToBody)
+float FlatDist(Vector3 a, Vector3 b) { return std::sqrt(GroundDistSq(a, b)); }
+
+// 지상 좌표를 현재 지형 높이에 올린 월드 좌표
+Vector3 Grounded(const World& world, Vector2 ground) { return world.map.OnGround(ground); }
+
 bool IsMobile(const Unit& u) { return u.alive && !IsStructure(u.kind); }
 
 float Reach(const Unit& u) { return u.radius + StatsOf(u.kind).range; }
@@ -105,21 +113,24 @@ void ShareLeaderPath(World& world, const std::vector<Unit*>& movers, Vector2 goa
     const Unit* leader = movers.front();
     for (const Unit* u : movers)
     {
-        if (Distance(u->position, center) < Distance(leader->position, center)) leader = u;
+        if (Distance(XY(u->position), center) < Distance(XY(leader->position), center)) leader = u;
     }
 
-    const PathResult route = FindPath(world.map, leader->position, goal, leader->radius);
+    // A*는 지상 평면에서 돈다. 나온 경유지는 아래에서 지형 높이에 드리운다.
+    const PathResult route = FindPath(world.map, XY(leader->position), goal, leader->radius);
 
     for (Unit* u : movers)
     {
-        if (LineClear(world.map, u->position, u->target, u->radius * 0.9f)) continue;
+        if (LineClear(world.map, XY(u->position), XY(u->target), u->radius * 0.9f)) continue;
 
         // 경로에서 내가 바로 갈 수 있는 가장 먼 지점부터 따라간다
         for (std::size_t i = route.points.size(); i-- > 0;)
         {
-            if (!LineClear(world.map, u->position, route.points[i], u->radius * 0.9f)) continue;
-            if (!LineClear(world.map, route.points.back(), u->target, u->radius * 0.9f)) break;
-            u->path.assign(route.points.begin() + i, route.points.end());
+            if (!LineClear(world.map, XY(u->position), route.points[i], u->radius * 0.9f)) continue;
+            if (!LineClear(world.map, route.points.back(), XY(u->target), u->radius * 0.9f)) break;
+            u->path.clear();
+            for (std::size_t n = i; n < route.points.size(); ++n)
+                u->path.push_back(Grounded(world, route.points[n]));
             u->navGoal = u->target;
             break;
         }
@@ -138,21 +149,48 @@ void ApplyMove(World& world, const Command& command, UnitOrder order)
     const int          count = static_cast<int>(movers.size());
     for (int k = 0; k < count; ++k)
     {
-        Unit&   u    = *movers[k];
-        Vector2 slot = NearestPassable(world.map, GridSlot(command.position, k, count), u.radius);
+        Unit&         u    = *movers[k];
+        const Vector2 slot = NearestPassable(world.map, GridSlot(XY(command.position), k, count), u.radius);
 
         if (command.queued && (u.order == UnitOrder::Move || u.order == UnitOrder::AttackMove))
         {
-            u.waypoints.push_back(slot);
+            u.waypoints.push_back(Grounded(world, slot));
         }
         else
         {
             SetOrder(u, order);
-            u.target = slot;
+            u.target = Grounded(world, slot);
             starting.push_back(&u);
         }
     }
-    ShareLeaderPath(world, starting, NearestPassable(world.map, command.position, UNIT_RADIUS));
+    ShareLeaderPath(world, starting, NearestPassable(world.map, XY(command.position), UNIT_RADIUS));
+}
+
+// 지금 위치 <-> command.position을 왕복하는 순찰을 건다 (대형은 Move와 같은 격자 슬롯)
+void ApplyPatrol(World& world, const Command& command)
+{
+    std::vector<Unit*> movers;
+    for (Unit* u : Targets(world, command))
+    {
+        if (!IsStructure(u->kind)) movers.push_back(u);
+    }
+
+    std::vector<Unit*> starting;
+    const int          count = static_cast<int>(movers.size());
+    for (int k = 0; k < count; ++k)
+    {
+        Unit&         u  = *movers[k];
+        const Vector2 to = NearestPassable(world.map, GridSlot(XY(command.position), k, count), u.radius);
+
+        const Vector3 from = u.position;
+        SetOrder(u, UnitOrder::Patrol);
+        u.patrolA       = from;
+        u.patrolB       = Grounded(world, to);
+        u.patrolForward = true;
+        u.target        = u.patrolB;
+        starting.push_back(&u);
+    }
+    ShareLeaderPath(world, starting, NearestPassable(world.map, XY(command.position), UNIT_RADIUS));
 }
 
 // 건물 자리에 서 있던 유닛을 밖으로 옮긴다
@@ -160,8 +198,8 @@ void EjectUnits(World& world)
 {
     for (Unit& u : world.units)
     {
-        if (!IsMobile(u) || CircleClear(world.map, u.position, u.radius * 0.5f)) continue;
-        u.position         = NearestPassable(world.map, u.position, u.radius);
+        if (!IsMobile(u) || CircleClear(world.map, XY(u.position), u.radius * 0.5f)) continue;
+        u.position         = Grounded(world, NearestPassable(world.map, XY(u.position), u.radius));
         u.previousPosition = u.position;
     }
 }
@@ -181,10 +219,10 @@ void ApplyBuild(World& world, const Command& command)
 
     if (existing == nullptr)
     {
-        if (BuildError(world, team, command.kind, command.position) != nullptr) return;
+        if (BuildError(world, team, command.kind, XY(command.position)) != nullptr) return;
 
         // 유닛 생성으로 배열이 재할당될 수 있으므로 포인터를 다시 모은다
-        const TileCoord t = FootprintTile(world.map, command.kind, command.position);
+        const TileCoord t = FootprintTile(world.map, command.kind, XY(command.position));
         world.minerals[team] -= StatsOf(command.kind).cost;
         site = SpawnStructure(world, command.kind, team, t.x, t.y, false);
         EjectUnits(world);
@@ -268,7 +306,7 @@ void ApplyCommand(World& world, const Command& command)
         for (int k = 0; k < command.count; ++k)
         {
             const float radius = StatsOf(command.kind).radius;
-            SpawnUnit(world, NearestPassable(world.map, GridSlot(command.position, k, command.count), radius),
+            SpawnUnit(world, NearestPassable(world.map, GridSlot(XY(command.position), k, command.count), radius),
                       command.kind, command.team == TEAM_NEUTRAL ? TEAM_PLAYER : command.team);
         }
         break;
@@ -279,6 +317,7 @@ void ApplyCommand(World& world, const Command& command)
             if (u != nullptr && (command.team == TEAM_NEUTRAL || u->team == command.team)) RemoveUnit(world, handle);
         }
         break;
+    case CommandType::Patrol: ApplyPatrol(world, command); break;
     }
 }
 
@@ -306,7 +345,7 @@ void ApplyDueCommands(World& world)
 // range(몸체 가장자리 기준) 안의 가장 가까운 적. 유닛을 건물보다 먼저 고른다.
 UnitHandle FindEnemy(const World& world, const Unit& u, float range, std::vector<int>& scratch)
 {
-    world.targetGrid.Around(u.position, scratch);
+    world.targetGrid.Around(XY(u.position), scratch);
 
     int   best      = -1;
     float bestDist  = 0.0f;
@@ -340,7 +379,7 @@ const Unit* NearestOf(const World& world, Vector2 from, UnitKind kind, int team,
         if (!u.alive || u.kind != kind || u.team != team || !u.complete) continue;
         if (kind == UnitKind::Mine && u.resources <= 0) continue;
 
-        const float d = LengthSq(Vec2Sub(u.position, from));
+        const float d = LengthSq(Vec2Sub(XY(u.position), from));
         if (best == nullptr || d < bestDist)
         {
             best     = &u;
@@ -372,8 +411,8 @@ bool Engage(const World& world, Unit& u, std::uint32_t index, float range, bool 
     }
     if (enemy == nullptr) return false;
 
-    goal = InAttackRange(u, *enemy) ? u.position
-         : (IsStructure(enemy->kind) ? ApproachPoint(world, u, *enemy) : enemy->position);
+    goal = InAttackRange(u, *enemy) ? XY(u.position)
+         : (IsStructure(enemy->kind) ? ApproachPoint(world, u, *enemy) : XY(enemy->position));
     return true;
 }
 
@@ -382,12 +421,12 @@ bool DecideGather(World& world, Unit& u, Vector2& goal)
     const Unit* mine = Resolve(world, u.targetUnit);
     if (mine == nullptr || mine->resources <= 0)
     {
-        mine = NearestOf(world, u.position, UnitKind::Mine, TEAM_NEUTRAL, &u.targetUnit);
+        mine = NearestOf(world, XY(u.position), UnitKind::Mine, TEAM_NEUTRAL, &u.targetUnit);
     }
 
     if (u.carrying >= GetRules().carryAmount || (mine == nullptr && u.carrying > 0))
     {
-        const Unit* base = NearestOf(world, u.position, UnitKind::Base, u.team);
+        const Unit* base = NearestOf(world, XY(u.position), UnitKind::Base, u.team);
         if (base == nullptr) return false;
         if (Touching(u, *base))
         {
@@ -443,19 +482,19 @@ bool Decide(World& world, std::uint32_t index, Vector2& goal, std::vector<int>& 
             return true;
         }
         // 중간 지점에 충분히 가까우면 다음 지점으로 넘어간다.
-        while (!u.waypoints.empty() && Distance(u.position, u.target) <= WAYPOINT_RADIUS)
+        while (!u.waypoints.empty() && FlatDist(u.position, u.target) <= WAYPOINT_RADIUS)
         {
             u.target = u.waypoints.front();
             u.waypoints.erase(u.waypoints.begin());
         }
         // Move는 도착해도 명령을 남긴다 (밀려나면 슬롯으로 복귀). AttackMove는 끝나면 대기.
         if (u.order == UnitOrder::AttackMove && u.waypoints.empty() &&
-            Distance(u.position, u.target) <= WAYPOINT_RADIUS)
+            FlatDist(u.position, u.target) <= WAYPOINT_RADIUS)
         {
             u.order = UnitOrder::Idle;
             return false;
         }
-        goal = u.target;
+        goal = XY(u.target);
         return true;
 
     case UnitOrder::Attack:
@@ -469,16 +508,26 @@ bool Decide(World& world, std::uint32_t index, Vector2& goal, std::vector<int>& 
         // 안개 속으로 사라지면 마지막으로 쫓던 곳까지만 간다
         if (!CanSee(world, u.team, *victim))
         {
-            const Vector2 last = u.navGoal;
+            const Vector3 last = u.navGoal;
             SetOrder(u, UnitOrder::AttackMove);
             u.target = last;
             return false;
         }
         u.engage = u.targetUnit;
         if (InAttackRange(u, *victim)) return false;
-        goal = IsStructure(victim->kind) ? ApproachPoint(world, u, *victim) : victim->position;
+        goal = IsStructure(victim->kind) ? ApproachPoint(world, u, *victim) : XY(victim->position);
         return true;
     }
+
+    case UnitOrder::Patrol:
+        if (combat && Engage(world, u, index, AGGRO_RANGE, true, goal, scratch)) return true;
+        if (FlatDist(u.position, u.target) <= WAYPOINT_RADIUS)
+        {
+            u.patrolForward = !u.patrolForward;
+            u.target        = u.patrolForward ? u.patrolB : u.patrolA;
+        }
+        goal = XY(u.target);
+        return true;
 
     case UnitOrder::Gather: return DecideGather(world, u, goal);
 
@@ -490,8 +539,8 @@ bool Decide(World& world, std::uint32_t index, Vector2& goal, std::vector<int>& 
             // 공사가 끝나면 가까운 광산이 있을 때는 다시 캐러 간다
             SetOrder(u, UnitOrder::Idle);
             UnitHandle  mine;
-            const Unit* nearest = NearestOf(world, u.position, UnitKind::Mine, TEAM_NEUTRAL, &mine);
-            if (nearest != nullptr && Distance(u.position, nearest->position) <= AUTO_GATHER_RANGE)
+            const Unit* nearest = NearestOf(world, XY(u.position), UnitKind::Mine, TEAM_NEUTRAL, &mine);
+            if (nearest != nullptr && FlatDist(u.position, nearest->position) <= AUTO_GATHER_RANGE)
             {
                 u.order      = UnitOrder::Gather;
                 u.targetUnit = mine;
@@ -509,17 +558,17 @@ bool Decide(World& world, std::uint32_t index, Vector2& goal, std::vector<int>& 
 // goal까지 직선으로 갈 수 있으면 바로, 아니면 경로를 요청한다
 void Navigate(const World& world, Unit& u, Vector2 goal)
 {
-    if (LineClear(world.map, u.position, goal, u.radius * 0.9f))
+    if (LineClear(world.map, XY(u.position), goal, u.radius * 0.9f))
     {
         u.path.clear();
         u.needsPath = false;
-        u.navGoal   = goal;
+        u.navGoal   = Grounded(world, goal);
     }
-    else if (Distance(goal, u.navGoal) > TILE_SIZE || (u.path.empty() && !u.needsPath))
+    else if (Distance(goal, XY(u.navGoal)) > TILE_SIZE || (u.path.empty() && !u.needsPath))
     {
         u.path.clear();
         u.needsPath = true;
-        u.navGoal   = goal;
+        u.navGoal   = Grounded(world, goal);
     }
 }
 
@@ -533,12 +582,13 @@ void ProcessPathRequests(World& world)
         Unit& u = world.units[i];
         if (!u.alive || !u.needsPath) continue;
 
-        PathResult route = FindPath(world.map, u.position, u.navGoal, u.radius);
+        PathResult route = FindPath(world.map, XY(u.position), XY(u.navGoal), u.radius);
         u.needsPath = false;
-        u.path      = std::move(route.points);
+        u.path.clear();
+        for (const Vector2& p : route.points) u.path.push_back(Grounded(world, p)); // 경유지를 지형에 드리운다
         // 갈 수 없는 목적지: 갈 수 있는 가장 가까운 곳을 목적지로 삼는다
         if (!route.reached && !u.path.empty() &&
-            (u.order == UnitOrder::Move || u.order == UnitOrder::AttackMove))
+            (u.order == UnitOrder::Move || u.order == UnitOrder::AttackMove || u.order == UnitOrder::Patrol))
         {
             u.target  = u.path.back();
             u.navGoal = u.target;
@@ -569,18 +619,18 @@ void MoveUnits(World& world, const std::vector<char>& wants, float dt)
         maxRadius          = std::max(maxRadius, u.radius);
         if (!wants[i] || (u.path.empty() && u.needsPath)) continue;
 
-        // 지나간 중간 지점은 버린다
+        // 지나간 중간 지점은 버린다 (판정은 전부 지상 평면에서)
         while (u.path.size() > 1 &&
-               (Distance(u.position, u.path[0]) <= u.radius ||
-                (Distance(u.position, u.path[0]) <= u.radius * 3.0f &&
-                 LineClear(world.map, u.position, u.path[1], u.radius * 0.9f))))
+               (FlatDist(u.position, u.path[0]) <= u.radius ||
+                (FlatDist(u.position, u.path[0]) <= u.radius * 3.0f &&
+                 LineClear(world.map, XY(u.position), XY(u.path[1]), u.radius * 0.9f))))
         {
             u.path.erase(u.path.begin());
         }
-        if (u.path.size() == 1 && Distance(u.position, u.path[0]) <= ARRIVE_RADIUS) u.path.clear();
+        if (u.path.size() == 1 && FlatDist(u.position, u.path[0]) <= ARRIVE_RADIUS) u.path.clear();
 
-        const Vector2 next     = u.path.empty() ? u.navGoal : u.path.front();
-        const Vector2 toTarget = Vec2Sub(next, u.position);
+        const Vector2 next     = u.path.empty() ? XY(u.navGoal) : XY(u.path.front());
+        const Vector2 toTarget = Vec2Sub(next, XY(u.position));
         const float   dist     = std::sqrt(LengthSq(toTarget));
         if (dist <= ARRIVE_RADIUS) continue;
 
@@ -607,7 +657,7 @@ void MoveUnits(World& world, const std::vector<char>& wants, float dt)
             const Unit& b = units[j];
             if (!IsMobile(b) || b.order == UnitOrder::Gather) continue;
 
-            const Vector2 diff    = Vec2Sub(a.position, b.position); // b -> a 방향
+            const Vector2 diff    = Vec2Sub(XY(a.position), XY(b.position)); // b -> a 방향
             const float   distSq  = LengthSq(diff);
             const float   minDist = a.radius + b.radius + SEPARATION_MARGIN;
 
@@ -653,14 +703,16 @@ void MoveUnits(World& world, const std::vector<char>& wants, float dt)
             v.y *= scale;
         }
 
-        u.position.x += v.x * dt;
-        u.position.y += v.y * dt;
-        u.position = PushOutOfWalls(world.map, u.position, u.previousPosition, u.radius);
+        // 속도는 지상 평면에만 있다. 평면에서 민 뒤 그 지점의 지형 높이로 z를 맞춘다 —
+        // 지상 유닛은 언제나 지면에 붙어 있으므로 z는 (x, y)에서 파생되는 값이다.
+        const Vector2 moved  = Vector2{ u.position.x + v.x * dt, u.position.y + v.y * dt };
+        const Vector2 pushed = PushOutOfWalls(world.map, moved, XY(u.previousPosition), u.radius);
+        u.position = Grounded(world, pushed);
 
         // 가야 하는데 제자리면(벽 모서리, 새로 생긴 건물) 경로를 다시 계산
         const bool blocked = world.map.Enabled() && wants[i] && !u.needsPath &&
-                             Distance(u.position, u.navGoal) > u.radius * 3.0f &&
-                             Distance(u.position, u.previousPosition) < StatsOf(u.kind).speed * dt * 0.25f;
+                             FlatDist(u.position, u.navGoal) > u.radius * 3.0f &&
+                             FlatDist(u.position, u.previousPosition) < StatsOf(u.kind).speed * dt * 0.25f;
         u.stuckTicks = blocked ? u.stuckTicks + 1 : 0;
         if (u.stuckTicks >= STUCK_TICKS)
         {
@@ -688,7 +740,7 @@ void ResolveAttacks(World& world)
         const bool attacking = u.order == UnitOrder::Attack ||
                                (u.kind == UnitKind::Soldier &&
                                 (u.order == UnitOrder::Idle || u.order == UnitOrder::Hold ||
-                                 u.order == UnitOrder::AttackMove));
+                                 u.order == UnitOrder::AttackMove || u.order == UnitOrder::Patrol));
         if (!attacking) continue;
 
         const Unit* victim = Resolve(world, u.engage);
@@ -763,11 +815,11 @@ void AdvanceProduction(World& world)
         const UnitKind  kind     = building.queue.front();
         const Rectangle r        = FootprintOf(building);
         const float     pad      = StatsOf(kind).radius + 2.0f;
-        const Vector2   toward   = building.hasRally ? building.rally
+        const Vector2   toward   = building.hasRally ? XY(building.rally)
                                                      : Vector2{ building.position.x, r.y + r.height + pad };
         const Vector2 edge{ ClampF(toward.x, r.x - pad, r.x + r.width + pad),
                             ClampF(toward.y, r.y - pad, r.y + r.height + pad) };
-        const Vector2 exit = LengthSq(Vec2Sub(edge, building.position)) < 1.0f
+        const Vector2 exit = LengthSq(Vec2Sub(edge, XY(building.position))) < 1.0f
                                  ? Vector2{ building.position.x, r.y + r.height + pad } : edge;
 
         const UnitHandle born = SpawnUnit(world, NearestPassable(world.map, exit, StatsOf(kind).radius),

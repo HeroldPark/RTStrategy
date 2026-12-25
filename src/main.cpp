@@ -73,7 +73,7 @@ struct App
     Settings    settings;
     std::string savePath, replayPath;
     Session     session;
-    Camera2D    camera{};
+    RtsCamera   camera{};
     Screen      screen = Screen::Menu;
 };
 
@@ -83,11 +83,19 @@ void Say(Session& s, const char* text)
     s.input.messageTime = 2.5f;
 }
 
+// 화면 전역 한글/영어 전환: 설정에 바로 저장해 다음 실행에도 남긴다
+void ToggleLanguage(App& app)
+{
+    app.settings.language = app.settings.language == Language::Korean ? Language::English : Language::Korean;
+    app.session.input.language = app.settings.language;
+    SaveSettings(app.settings);
+}
+
 void FocusOwnBase(App& app)
 {
     for (const Unit& u : app.session.world.units)
     {
-        if (u.alive && u.kind == UnitKind::Base && u.team == TEAM_PLAYER) app.camera.target = u.position;
+        if (u.alive && u.kind == UnitKind::Base && u.team == TEAM_PLAYER) app.camera.focus = XY(u.position);
     }
 }
 
@@ -96,12 +104,13 @@ void EnterSession(App& app)
 {
     Session& s = app.session;
     s.input.keys      = app.settings.keys;
+    s.input.language  = app.settings.language;
     s.input.sandbox   = s.mode == GameMode::Sandbox && !s.replaying;
     s.input.spectator = s.mode == GameMode::WatchAi || s.replaying;
 
     app.camera = CreateCamera();
     if (s.mode == GameMode::VsAi) FocusOwnBase(app);
-    if (s.mode == GameMode::WatchAi) app.camera.zoom = CAMERA_MIN_ZOOM;
+    if (s.mode == GameMode::WatchAi) app.camera.distance = CAMERA_MAX_DIST;
     ResetAudioWatch(s.world, s.audio);
     app.screen = Screen::Playing;
 }
@@ -161,7 +170,7 @@ bool LoadGame(App& app, std::string& error)
     s.aiCount = game.aiCount;
     s.start   = std::move(game.start);
     EnterSession(app);
-    Say(s, "저장한 게임을 불러왔습니다");
+    Say(s, Tr(s.input.language, "저장한 게임을 불러왔습니다"));
     return true;
 }
 
@@ -259,7 +268,7 @@ void OnButton(App& app, UiAction action, bool& quit)
         break;
     case UiAction::Resume: app.screen = Screen::Playing; break;
     case UiAction::SaveGame:
-        Say(s, SaveGame(app) ? "저장했습니다" : "저장할 수 없습니다");
+        Say(s, SaveGame(app) ? Tr(s.input.language, "저장했습니다") : Tr(s.input.language, "저장할 수 없습니다"));
         app.screen = Screen::Playing;
         break;
     case UiAction::LoadGame:
@@ -273,6 +282,7 @@ void OnButton(App& app, UiAction action, bool& quit)
         app.screen = Screen::Menu;
         break;
     case UiAction::Quit: quit = true; break;
+    case UiAction::ToggleLanguage: ToggleLanguage(app); break;
     default: break;
     }
 }
@@ -285,14 +295,15 @@ void UpdatePlaying(App& app, float frameTime, float& alpha)
     if (IsKeyPressed(KEY_ESCAPE) && !CancelMode(s.input)) app.screen = Screen::Paused;
     if (IsKeyPressed(keys.speedUp)) s.speed = std::min<int>(s.speed + 1, kSpeeds.size() - 1);
     if (IsKeyPressed(keys.speedDown)) s.speed = std::max(s.speed - 1, 0);
-    if (IsKeyPressed(keys.quickSave)) Say(s, SaveGame(app) ? "저장했습니다" : "저장할 수 없습니다");
+    if (IsKeyPressed(keys.quickSave))
+        Say(s, SaveGame(app) ? Tr(s.input.language, "저장했습니다") : Tr(s.input.language, "저장할 수 없습니다"));
     if (IsKeyPressed(keys.quickLoad) && !s.replaying)
     {
         std::string error;
         if (!LoadGame(app, error))
         {
             std::fprintf(stderr, "[rts_starter] load: %s\n", error.c_str());
-            Say(s, "불러올 수 없습니다");
+            Say(s, Tr(s.input.language, "불러올 수 없습니다"));
         }
     }
 
@@ -324,36 +335,39 @@ void DrawFrame(App& app, float alpha)
     const bool hasSave   = Exists(app.savePath);
     const bool hasReplay = Exists(app.replayPath);
 
+    const Language lang = app.settings.language;
+    const int      languageKey = app.settings.keys.language;
+
     ClearBackground(Color{ 20, 23, 32, 255 });
     if (app.screen != Screen::Menu)
     {
-        const char* mode = s.replaying ? "리플레이" : s.mode == GameMode::Sandbox ? "샌드박스" : "관전";
-        BeginMode2D(app.camera);
-        DrawWorld(s.world, app.camera, s.input, s.renderCache, alpha);
-        EndMode2D();
+        const char* mode = Tr(lang, s.replaying ? "리플레이" : s.mode == GameMode::Sandbox ? "샌드박스" : "관전");
+        DrawWorld(s.world, app.camera, s.input, s.renderCache, alpha); // 안에서 BeginMode3D까지 한다
         DrawHud(s.world, s.input, app.camera, s.stats, kSpeeds[s.speed], mode);
     }
 
     if (app.screen == Screen::Menu)
     {
-        DrawMenu(MenuKind::Main, "RAYLIB RTS", app.hasMap ? "적의 본진을 파괴하세요" : "맵 파일이 없습니다", hasSave,
-                 hasReplay);
+        DrawMenu(MenuKind::Main, "RAYLIB RTS",
+                 Tr(lang, app.hasMap ? "적의 본진을 파괴하세요" : "맵 파일이 없습니다"), hasSave, hasReplay, lang,
+                 languageKey);
     }
     else if (app.screen == Screen::Paused)
     {
-        DrawMenu(MenuKind::Paused, "일시정지", "Esc: 계속하기", hasSave && !s.replaying, hasReplay);
+        DrawMenu(MenuKind::Paused, Tr(lang, "일시정지"), Tr(lang, "Esc: 계속하기"), hasSave && !s.replaying,
+                 hasReplay, lang, languageKey);
     }
     else if (app.screen == Screen::Result)
     {
         const int   winner = s.world.winner;
-        const char* title  = winner == 0 ? "리플레이 끝"
-                           : winner == 3 ? "무승부"
+        const char* title  = winner == 0 ? Tr(lang, "리플레이 끝")
+                           : winner == 3 ? Tr(lang, "무승부")
                            : (s.mode == GameMode::WatchAi || s.replaying)
-                                 ? (winner == TEAM_PLAYER ? "파랑 승리" : "빨강 승리")
-                                 : (winner == TEAM_PLAYER ? "승리" : "패배");
+                                 ? Tr(lang, winner == TEAM_PLAYER ? "파랑 승리" : "빨강 승리")
+                                 : Tr(lang, winner == TEAM_PLAYER ? "승리" : "패배");
         const int seconds = static_cast<int>(s.world.tick * FIXED_DT);
-        DrawMenu(MenuKind::Result, title, TextFormat("게임 시간 %02d:%02d", seconds / 60, seconds % 60), hasSave,
-                 hasReplay);
+        DrawMenu(MenuKind::Result, title, TextFormat(Tr(lang, "게임 시간 %02d:%02d"), seconds / 60, seconds % 60),
+                 hasSave, hasReplay, lang, languageKey);
     }
 }
 
@@ -374,7 +388,7 @@ void RunBench(App& app, int count)
         units.push_back(SpawnUnit(s.world, PushOutOfWalls(s.world.map, p, p, 14.0f)));
     }
     app.camera      = CreateCamera();
-    app.camera.zoom = CAMERA_MIN_ZOOM;
+    app.camera.distance = CAMERA_MAX_DIST;
 
     double sumMs = 0.0, peakMs = 0.0, begin = GetTime(), nextOrder = 0.0, measureStart = 0.0;
     long   ticks = 0, frames = 0;
@@ -444,13 +458,21 @@ int main(int argc, char* argv[])
         const float frameTime = std::fmin(GetFrameTime(), MAX_FRAME_TIME);
         float       alpha     = app.session.accumulator / FIXED_DT;
 
+        // --- 언어 전환: 화면/단축키 어디서나 동작, 다른 클릭 처리보다 먼저 가로챈다 ---
+        if (IsKeyPressed(app.settings.keys.language)) ToggleLanguage(app);
+
         // --- 메뉴 클릭 ---
         const MenuKind menu = app.screen == Screen::Menu ? MenuKind::Main
                             : app.screen == Screen::Paused ? MenuKind::Paused : MenuKind::Result;
-        if (app.screen != Screen::Playing && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), LanguageButtonRect()))
+        {
+            PlaySfx(Sfx::Click);
+            OnButton(app, UiAction::ToggleLanguage, quit);
+        }
+        else if (app.screen != Screen::Playing && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         {
             const bool hasSave = Exists(app.savePath) && !(menu == MenuKind::Paused && app.session.replaying);
-            for (const UiButton& button : MenuButtons(menu, hasSave, Exists(app.replayPath)))
+            for (const UiButton& button : MenuButtons(menu, hasSave, Exists(app.replayPath), app.settings.language))
             {
                 if (!CheckCollisionPointRec(GetMousePosition(), button.rect)) continue;
                 PlaySfx(Sfx::Click);

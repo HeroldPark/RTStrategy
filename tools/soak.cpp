@@ -36,7 +36,7 @@ const char* Broken(const World& world)
         if (!u.alive) continue;
         if (u.kind != UnitKind::Mine && u.hp <= 0) return "dead unit still alive";
         if (IsStructure(u.kind)) continue;
-        const TileCoord t = world.map.TileAt(u.position);
+        const TileCoord t = world.map.TileAt(XY(u.position));
         if (!world.map.InBounds(t.x, t.y)) return "unit outside the map";
         if (world.map.IsWall(t.x, t.y)) return "unit inside a wall";
     }

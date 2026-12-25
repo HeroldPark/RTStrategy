@@ -62,19 +62,19 @@ void ResetAudioWatch(const World& world, AudioWatch& watch)
     watch.building.clear();
 }
 
-void ObserveAudio(const World& world, const Camera2D& camera, int viewTeam, AudioWatch& watch)
+void ObserveAudio(const World& world, const RtsCamera& camera, int viewTeam, AudioWatch& watch)
 {
     if (world.tick == watch.tick) return;
 
-    const Vector2 lo = GetScreenToWorld2D(Vector2{ 0.0f, 0.0f }, camera);
-    const Vector2 hi = GetScreenToWorld2D(
-        Vector2{ static_cast<float>(GetScreenWidth()), static_cast<float>(GetScreenHeight()) }, camera);
+    // 3D 궤도 카메라라 정확한 화면 사각형이 사다리꼴이므로, 초점에서의 지상 거리로 어림잡는다.
+    // 멀리서 일어난 피격은 경보로 알려 주기만 하면 되므로 이 정도로 충분하다.
+    const float reach   = camera.distance * 0.8f;
+    const float reachSq = reach * reach;
 
     for (const Unit& u : world.units)
     {
         if (!u.alive) continue;
-        const bool onScreen = u.position.x >= lo.x && u.position.x <= hi.x && u.position.y >= lo.y &&
-                              u.position.y <= hi.y;
+        const bool onScreen = LengthSq(Vec2Sub(XY(u.position), camera.focus)) <= reachSq;
 
         if (onScreen && u.attackTick > watch.tick && CanSee(world, viewTeam, u)) PlaySfx(Sfx::Attack);
         if (viewTeam == TEAM_NEUTRAL || u.team != viewTeam) continue;

@@ -43,13 +43,20 @@ constexpr KeyEntry kEntries[] = {
     { "quick_save", &KeyBindings::quickSave }, { "quick_load", &KeyBindings::quickLoad },
     { "speed_up", &KeyBindings::speedUp },   { "speed_down", &KeyBindings::speedDown },
     { "spawn", &KeyBindings::spawn },        { "remove", &KeyBindings::remove },
+    { "language", &KeyBindings::language },
+    { "patrol", &KeyBindings::patrol },
+    { "rotate_left", &KeyBindings::rotateLeft }, { "rotate_right", &KeyBindings::rotateRight },
 };
 
-std::string Default(const Settings& s)
+const char* LanguageName(Language language) { return language == Language::English ? "en" : "ko"; }
+
+Language LanguageFromName(const std::string& name) { return name == "en" ? Language::English : Language::Korean; }
+
+std::string ToJson(const Settings& s)
 {
     std::ostringstream out;
     out << "{\n  \"width\": " << s.width << ",\n  \"height\": " << s.height << ",\n  \"volume\": " << s.volume
-        << ",\n  \"keys\": {\n";
+        << ",\n  \"language\": \"" << LanguageName(s.language) << "\",\n  \"keys\": {\n";
     const int count = static_cast<int>(sizeof(kEntries) / sizeof(kEntries[0]));
     for (int i = 0; i < count; ++i)
     {
@@ -72,6 +79,8 @@ void ReadNumber(const JsonValue& root, const char* key, double min, double max, 
     if (v->type == JsonValue::Type::Number && v->number >= min && v->number <= max) value = v->number;
     else Warn(std::string(key) + " out of range");
 }
+
+std::string SettingsPath() { return BaseDir("XDG_CONFIG_HOME", "/.config") + "settings.json"; }
 
 } // namespace
 
@@ -100,15 +109,17 @@ bool WriteFile(const std::string& path, const std::string& data)
     return !error;
 }
 
+bool SaveSettings(const Settings& settings) { return WriteFile(SettingsPath(), ToJson(settings)); }
+
 Settings LoadSettings()
 {
     Settings          settings;
-    const std::string path = BaseDir("XDG_CONFIG_HOME", "/.config") + "settings.json";
+    const std::string path = SettingsPath();
 
     std::string text;
     if (!ReadFile(path, text))
     {
-        WriteFile(path, Default(settings));
+        WriteFile(path, ToJson(settings));
         return settings;
     }
 
@@ -127,6 +138,12 @@ Settings LoadSettings()
     settings.width  = static_cast<int>(width);
     settings.height = static_cast<int>(height);
     settings.volume = static_cast<float>(volume);
+
+    if (const JsonValue* language = root.Find("language"); language != nullptr)
+    {
+        if (language->type == JsonValue::Type::String) settings.language = LanguageFromName(language->string);
+        else Warn("language must be a string");
+    }
 
     if (const JsonValue* keys = root.Find("keys"))
     {

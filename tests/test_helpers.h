@@ -18,6 +18,17 @@ inline float Dist(Vector2 a, Vector2 b)
     return std::sqrt(LengthSq(Vec2Sub(a, b)));
 }
 
+// 지상 평면 거리. 3D 전환 뒤 테스트는 대부분 높이를 무시한 거리로 판정한다.
+inline float Dist(Vector3 a, Vector3 b)
+{
+    return std::sqrt(LengthSq(Vec2Sub(XY(a), XY(b))));
+}
+
+inline float Dist(Vector3 a, Vector2 b)
+{
+    return std::sqrt(LengthSq(Vec2Sub(XY(a), b)));
+}
+
 // 지정한 위치들에 유닛을 만든 월드 (슬롯 인덱스 = 나열 순서)
 inline World MakeWorld(std::initializer_list<Vector2> positions)
 {
@@ -26,11 +37,12 @@ inline World MakeWorld(std::initializer_list<Vector2> positions)
     return world;
 }
 
-// 명령 큐를 거치지 않고 목표만 직접 지정 (이동 규칙 자체를 검사할 때)
+// 명령 큐를 거치지 않고 목표만 직접 지정 (이동 규칙 자체를 검사할 때).
+// 평면 좌표만 받는다: 높이는 지형에서 결정되므로 테스트가 신경 쓸 값이 아니다.
 inline void SetTarget(Unit& u, float x, float y)
 {
     u.order  = UnitOrder::Move;
-    u.target = Vector2{ x, y };
+    u.target = Vector3{ x, y, 0.0f };
 }
 
 inline void RunTicks(World& world, int ticks)

@@ -1,6 +1,6 @@
 ---
 name: docs-writer
-description: "RTStrategy 문서화 — README.md 본문(조작법/튜닝 포인트/빌드) 동기화, README 끝 날짜별 개발 로그 기록, docs/ 번호 매긴 설계 문서 작성에 사용. '문서화', '변경 이력', '개발 로그', 'README 업데이트', '설계 문서' 등을 언급하면 사용할 것."
+description: "RTStrategy 문서화 — README.md 본문(조작법/튜닝 포인트/빌드)과 docs/5. 사용자 설명서.md를 함께 동기화, README 끝 날짜별 개발 로그 기록, docs/ 번호 매긴 설계 문서 작성에 사용. '문서화', '변경 이력', '개발 로그', 'README 업데이트', '사용자 설명서', '설계 문서' 등을 언급하면 사용할 것."
 ---
 
 # Docs-Writer 가이드
@@ -21,6 +21,12 @@ description: "RTStrategy 문서화 — README.md 본문(조작법/튜닝 포인�
 - 코드 읽기 가이드 ↔ 함수/파일 이름 (파일 분리 시 특히)
 - 파일 구조 블록 ↔ 실제 트리
 - `# github` 섹션은 사용자 개인 메모 — 건드리지 않음
+
+## `docs/5. 사용자 설명서.md` 동기화 (README와 같이, 빠뜨리지 말 것)
+기능 추가/조작법 변경/설정 항목 변경이 있으면 README 본문과 **반드시 함께** 이 파일도 갱신한다:
+- 조작법 표, 메뉴/게임 방법 설명 ↔ README 조작법 표와 같은 내용
+- `## 설정`의 `settings.json` 예시·설명 ↔ `src/platform/settings.h`의 `Settings` 필드
+- 밸런스 표(개체 비용/HP/역할) ↔ `assets/data/rules.json` / `core/rules.h`
 
 ## 설계 문서
 1. `docs/` 확인 → 최대 번호 + 1 (없으면 `docs/` 생성 후 `1.`)

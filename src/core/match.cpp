@@ -23,7 +23,7 @@ World CreateMatch(const MapData& data)
         world.minerals[team]   = GetRules().startMinerals;
 
         // 일꾼은 맵 중앙을 향하는 쪽에 세우고, 본진에서 가장 가까운 광산을 캔다
-        const Vector2 basePos = Resolve(world, base)->position;
+        const Vector3 basePos = Resolve(world, base)->position;
         const float   side    = (basePos.y > 0.0f) ? -1.0f : 1.0f;
 
         UnitHandle mine;
@@ -32,7 +32,7 @@ World CreateMatch(const MapData& data)
         {
             const Unit& u = world.units[i];
             if (u.kind != UnitKind::Mine) continue;
-            const float d = LengthSq(Vec2Sub(u.position, basePos));
+            const float d = LengthSq(Vec2Sub(XY(u.position), XY(basePos)));
             if (bestDist < 0.0f || d < bestDist) { bestDist = d; mine = HandleOf(world, i); }
         }
 

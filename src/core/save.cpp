@@ -16,7 +16,7 @@ namespace rts
 namespace
 {
 
-constexpr std::uint32_t kVersion     = 1;
+constexpr std::uint32_t kVersion     = 3; // v3: 3D 전환 — 위치가 Vector3, TileMap에 levels 추가
 constexpr std::uint32_t kWorldMagic  = 0x57535452; // "RTSW"
 constexpr std::uint32_t kGameMagic   = 0x47535452; // "RTSG"
 constexpr std::uint32_t kReplayMagic = 0x52535452; // "RTSR"
@@ -60,6 +60,13 @@ template <class A> void Visit(A& a, Vector2& v)
     Visit(a, v.y);
     if (!std::isfinite(v.x) || !std::isfinite(v.y)) a.ok = false;
 }
+template <class A> void Visit(A& a, Vector3& v)
+{
+    Visit(a, v.x);
+    Visit(a, v.y);
+    Visit(a, v.z);
+    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) a.ok = false;
+}
 template <class A> void Visit(A& a, UnitHandle& h) { Visit(a, h.index); Visit(a, h.generation); }
 
 template <class A, class T> void Visit(A& a, std::vector<T>& v)
@@ -94,6 +101,7 @@ template <class A> void Visit(A& a, Unit& u)
     Visit(a, u.position); Visit(a, u.previousPosition);
     Visit(a, u.order);    Visit(a, u.target);      Visit(a, u.waypoints);
     Visit(a, u.targetUnit); Visit(a, u.engage);
+    Visit(a, u.patrolA);  Visit(a, u.patrolB);     Visit(a, u.patrolForward);
     Visit(a, u.navGoal);  Visit(a, u.path);        Visit(a, u.needsPath); Visit(a, u.stuckTicks);
     Visit(a, u.cooldown); Visit(a, u.attackTick);  Visit(a, u.hitTick);   Visit(a, u.attackPoint);
     Visit(a, u.carrying); Visit(a, u.workTicks);   Visit(a, u.resources);
@@ -110,7 +118,7 @@ template <class A> void Visit(A& a, Command& c)
 template <class A> void Visit(A& a, TileMap& m)
 {
     Visit(a, m.width); Visit(a, m.height); Visit(a, m.origin);
-    Visit(a, m.walls); Visit(a, m.occupied); Visit(a, m.version);
+    Visit(a, m.walls); Visit(a, m.occupied); Visit(a, m.levels); Visit(a, m.version);
 }
 
 template <class A> void Visit(A& a, World& w)
@@ -149,7 +157,7 @@ bool Valid(const World& w)
     std::size_t dead = 0;
     for (const Unit& u : w.units)
     {
-        if (!ValidKind(u.kind) || u.order > UnitOrder::Build || u.team > TEAM_ENEMY) return false;
+        if (!ValidKind(u.kind) || u.order > UnitOrder::Patrol || u.team > TEAM_ENEMY) return false;
         for (UnitKind k : u.queue)
             if (!ValidKind(k)) return false;
         if (!u.alive) { ++dead; continue; }

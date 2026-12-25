@@ -17,6 +17,69 @@ namespace
 bool IsShiftDown()   { return IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT); }
 bool IsControlDown() { return IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL); }
 
+constexpr float YAW_PER_PIXEL   = 0.25f;  // 가운데 버튼 드래그 1픽셀당 회전 각도
+constexpr float RAY_MARCH_STEP  = TILE_SIZE;        // 지형 교차를 찾을 때의 행진 간격
+constexpr int   RAY_BISECTIONS  = 18;               // 찾은 구간을 다듬는 이분 탐색 횟수
+
+// --- 카메라 기준 방향 (지상 평면) ---
+// yaw == 0이면 카메라가 -y 쪽을 바라본다: 화면 오른쪽 = +x, 화면 위 = -y 로
+// 2D 시절(그리고 미니맵)과 같은 방향 감각을 유지한다.
+Vector2 CameraForward(float yawDeg)
+{
+    const float y = yawDeg * DEG2RAD;
+    return Vector2{ -std::sin(y), -std::cos(y) };
+}
+
+// forward를 화면 오른쪽으로 90도 돌린 방향 (ToRay의 축 교환까지 고려한 결과)
+Vector2 CameraRight(float yawDeg)
+{
+    const Vector2 f = CameraForward(yawDeg);
+    return Vector2{ -f.y, f.x };
+}
+
+// 카메라에서 point까지의 거리에서 월드 1단위가 몇 픽셀로 보이는지 (원근 축소율)
+float PixelsPerUnit(const Camera3D& cam, Vector3 point)
+{
+    const Vector3 eye  = FromRay(cam.position);
+    const float   dist = std::sqrt(LengthSq(Vec3Sub(point, eye)));
+    const float   half = (GetScreenHeight() * 0.5f) / std::tan(cam.fovy * 0.5f * DEG2RAD);
+    return half / std::fmax(dist, 1.0f);
+}
+
+// 시뮬레이션 좌표를 화면 좌표로. 카메라 뒤쪽이면 false (GetWorldToScreen이 뒤집힌 값을 주기 때문).
+bool ProjectToScreen(const Camera3D& cam, Vector3 point, Vector2& out)
+{
+    const Vector3 eye     = FromRay(cam.position);
+    const Vector3 forward = Vec3Sub(FromRay(cam.target), eye);
+    const Vector3 rel     = Vec3Sub(point, eye);
+    if (forward.x * rel.x + forward.y * rel.y + forward.z * rel.z <= 0.0f) return false;
+    out = GetWorldToScreen(ToRay(point), cam);
+    return true;
+}
+
+// 건물 바닥 사각형을 화면에 투영한 경계 사각형 (네 꼭짓점 중 하나라도 뒤에 있으면 false)
+bool FootprintScreenRect(const Camera3D& cam, const Unit& u, Rectangle& out)
+{
+    const Rectangle r = FootprintOf(u);
+    const Vector2   corners[4] = { Vector2{ r.x, r.y },
+                                   Vector2{ r.x + r.width, r.y },
+                                   Vector2{ r.x + r.width, r.y + r.height },
+                                   Vector2{ r.x, r.y + r.height } };
+    Vector2 lo{ 0.0f, 0.0f }, hi{ 0.0f, 0.0f };
+    for (int i = 0; i < 4; ++i)
+    {
+        Vector2 screen;
+        if (!ProjectToScreen(cam, XYZ(corners[i], u.position.z), screen)) return false;
+        if (i == 0) { lo = hi = screen; continue; }
+        lo.x = std::fmin(lo.x, screen.x);
+        lo.y = std::fmin(lo.y, screen.y);
+        hi.x = std::fmax(hi.x, screen.x);
+        hi.y = std::fmax(hi.y, screen.y);
+    }
+    out = Rectangle{ lo.x, lo.y, hi.x - lo.x, hi.y - lo.y };
+    return true;
+}
+
 bool LessByIndex(UnitHandle a, UnitHandle b) { return a.index < b.index; }
 
 void Prune(const World& world, std::vector<UnitHandle>& handles)
@@ -76,8 +139,9 @@ Owned OwnedSelection(const World& world, const Selection& selection)
 }
 
 // 커서 아래의 개체. 유닛(보간 위치)을 건물보다 먼저 고른다.
-bool PickAt(const World& world, const Camera2D& camera, Vector2 worldPoint, float alpha, int viewTeam,
-            UnitHandle& out)
+// 3D에서는 월드 반경으로 판정하면 거리에 따라 클릭 범위가 달라지므로, 개체를 화면에 투영해
+// 커서와의 "화면 픽셀" 거리로 판정한다 (여유 CLICK_PADDING_PX).
+bool PickAt(const World& world, const Camera3D& cam, Vector2 mouse, float alpha, int viewTeam, UnitHandle& out)
 {
     int   picked     = -1;
     float bestDistSq = 0.0f;
@@ -89,14 +153,29 @@ bool PickAt(const World& world, const Camera2D& camera, Vector2 worldPoint, floa
         if (!u.alive || !CanSee(world, viewTeam, u)) continue;
 
         const bool    mobile    = !IsStructure(u.kind);
-        const Vector2 renderPos = mobile ? RenderPositionOf(u, alpha) : u.position;
-        // 화면에서 ±CLICK_PADDING_PX 만큼의 여유를 주기 위해 줌으로 나눈 월드 반경 사용
-        const bool hit = mobile
-            ? CheckCollisionPointCircle(worldPoint, renderPos, u.radius + CLICK_PADDING_PX / camera.zoom)
-            : CheckCollisionPointRec(worldPoint, FootprintOf(u));
+        const Vector3 renderPos = mobile ? RenderPositionOf(u, alpha) : u.position;
+        Vector2       screen;
+        if (!ProjectToScreen(cam, renderPos, screen)) continue;
+
+        bool hit = false;
+        if (mobile)
+        {
+            const float r = u.radius * PixelsPerUnit(cam, renderPos) + CLICK_PADDING_PX;
+            hit = LengthSq(Vec2Sub(mouse, screen)) <= r * r;
+        }
+        else
+        {
+            Rectangle box;
+            if (!FootprintScreenRect(cam, u, box)) continue;
+            box.x -= CLICK_PADDING_PX;
+            box.y -= CLICK_PADDING_PX;
+            box.width += CLICK_PADDING_PX * 2.0f;
+            box.height += CLICK_PADDING_PX * 2.0f;
+            hit = CheckCollisionPointRec(mouse, box);
+        }
         if (!hit) continue;
 
-        const float d = LengthSq(Vec2Sub(worldPoint, renderPos));
+        const float d = LengthSq(Vec2Sub(mouse, screen));
         if (picked < 0 || (mobile && !bestMobile) || (mobile == bestMobile && d < bestDistSq))
         {
             picked     = i;
@@ -109,8 +188,9 @@ bool PickAt(const World& world, const Camera2D& camera, Vector2 worldPoint, floa
     return true;
 }
 
-// 드래그 박스: 내 유닛 -> 내 건물 -> 그 밖의 개체 하나 순으로 고른다
-void SelectBox(const World& world, Rectangle box, InputState& state, float alpha, bool additive)
+// 드래그 박스(화면 좌표): 내 유닛 -> 내 건물 -> 그 밖의 개체 하나 순으로 고른다
+void SelectBox(const World& world, const Camera3D& cam, Rectangle box, InputState& state, float alpha,
+               bool additive)
 {
     std::vector<UnitHandle> units, buildings, others;
     for (std::uint32_t i = 0; i < world.units.size(); ++i)
@@ -118,8 +198,21 @@ void SelectBox(const World& world, Rectangle box, InputState& state, float alpha
         const Unit& u = world.units[i];
         if (!u.alive || !CanSee(world, ViewTeam(state), u)) continue;
 
-        const bool hit = IsStructure(u.kind) ? CheckCollisionRecs(box, FootprintOf(u))
-                                             : CheckCollisionCircleRec(RenderPositionOf(u, alpha), u.radius, box);
+        // 개체를 화면에 투영해 화면 사각형과 겹치는지 본다 (그림과 같은 투영을 쓰므로 눈에 보이는 대로).
+        bool hit = false;
+        if (IsStructure(u.kind))
+        {
+            Rectangle footprint;
+            if (!FootprintScreenRect(cam, u, footprint)) continue;
+            hit = CheckCollisionRecs(box, footprint);
+        }
+        else
+        {
+            const Vector3 renderPos = RenderPositionOf(u, alpha);
+            Vector2       screen;
+            if (!ProjectToScreen(cam, renderPos, screen)) continue;
+            hit = CheckCollisionCircleRec(screen, u.radius * PixelsPerUnit(cam, renderPos), box);
+        }
         if (!hit) continue;
 
         if (u.team != TEAM_PLAYER || state.spectator) others.push_back(HandleOf(world, i));
@@ -137,7 +230,7 @@ void SelectBox(const World& world, Rectangle box, InputState& state, float alpha
     if (state.selection.units.empty() && !others.empty()) Add(state.selection, others.front());
 }
 
-void UpdateSelection(const World& world, const Camera2D& camera, InputState& state, float alpha)
+void UpdateSelection(const World& world, const Camera3D& cam, InputState& state, float alpha)
 {
     SelectionInput& input = state.selectionInput;
     if (!input.dragging) return;
@@ -156,7 +249,7 @@ void UpdateSelection(const World& world, const Camera2D& camera, InputState& sta
     if (dx * dx + dy * dy < CLICK_DRAG_THRESHOLD_PX * CLICK_DRAG_THRESHOLD_PX)
     {
         UnitHandle handle;
-        if (!PickAt(world, camera, GetScreenToWorld2D(mouseScreen, camera), alpha, ViewTeam(state), handle))
+        if (!PickAt(world, cam, mouseScreen, alpha, ViewTeam(state), handle))
         {
             if (!additive) state.selection.units.clear(); // 빈 땅 클릭: 선택 해제
         }
@@ -176,14 +269,13 @@ void UpdateSelection(const World& world, const Camera2D& camera, InputState& sta
     }
     else
     {
-        // 화면의 두 모서리를 각각 월드 좌표로 변환한 뒤 정규화된 월드 사각형을 만든다.
-        const Rectangle worldBox = MakeRectFromPoints(GetScreenToWorld2D(input.dragStartScreen, camera),
-                                                      GetScreenToWorld2D(input.dragCurrentScreen, camera));
-        SelectBox(world, worldBox, state, alpha, additive);
+        // 드래그 박스는 화면 좌표 그대로 쓰고, 개체 쪽을 화면에 투영해 판정한다.
+        SelectBox(world, cam, MakeRectFromPoints(input.dragStartScreen, input.dragCurrentScreen), state, alpha,
+                  additive);
     }
 }
 
-void UpdateControlGroups(const World& world, Camera2D& camera, InputState& state, float alpha)
+void UpdateControlGroups(const World& world, RtsCamera& camera, InputState& state, float alpha)
 {
     ControlGroups& groups = state.groups;
     for (int n = 0; n < static_cast<int>(groups.groups.size()); ++n)
@@ -210,11 +302,11 @@ void UpdateControlGroups(const World& world, Camera2D& camera, InputState& state
             Vector2 sum{ 0.0f, 0.0f };
             for (UnitHandle h : group)
             {
-                const Vector2 p = RenderPositionOf(*Resolve(world, h), alpha);
+                const Vector2 p = XY(RenderPositionOf(*Resolve(world, h), alpha));
                 sum.x += p.x;
                 sum.y += p.y;
             }
-            camera.target = Vector2{ sum.x / group.size(), sum.y / group.size() };
+            camera.focus = Vector2{ sum.x / group.size(), sum.y / group.size() };
         }
         groups.lastRecalled = n;
         groups.lastTime     = now;
@@ -271,6 +363,9 @@ void DoAction(World& world, InputState& state, UiAction action)
     case UiAction::Hold:
         if (!owned.mobile.empty()) Issue(world, Command::Hold(owned.mobile));
         break;
+    case UiAction::Patrol:
+        if (!owned.mobile.empty()) state.mode = InputMode::Patrol;
+        break;
     default: break;
     }
 }
@@ -288,7 +383,7 @@ void PlaceBuilding(World& world, InputState& state, Vector2 where)
     float       bestDist = -1.0f;
     for (UnitHandle h : owned.workers)
     {
-        const float d = LengthSq(Vec2Sub(Resolve(world, h)->position, where));
+        const float d = LengthSq(Vec2Sub(XY(Resolve(world, h)->position), where));
         if (bestDist < 0.0f || d < bestDist) { best = h; bestDist = d; }
     }
     if (bestDist >= 0.0f)
@@ -355,22 +450,101 @@ bool CancelMode(InputState& state)
     return true;
 }
 
-Camera2D CreateCamera()
+RtsCamera CreateCamera()
 {
-    Camera2D camera{};
-    camera.target   = Vector2{ 0.0f, 0.0f };
-    camera.offset   = Vector2{ GetScreenWidth() * 0.5f, GetScreenHeight() * 0.5f };
-    camera.rotation = 0.0f;
-    camera.zoom     = 1.0f;
-    return camera;
+    return RtsCamera{};
 }
 
-void UpdateCameraInput(Camera2D& camera, const TileMap& map, const KeyBindings& keys, float frameTime)
+Camera3D ToCamera3D(const RtsCamera& camera, const TileMap& map)
 {
-    // 창 크기가 바뀌어도 월드 원점이 항상 화면 중앙에 오도록 offset을 화면 절반으로 유지한다.
-    camera.offset = Vector2{ GetScreenWidth() * 0.5f, GetScreenHeight() * 0.5f };
+    // 초점은 지형 위의 한 점. 눈은 거기서 pitch만큼 올라간 뒤 바라보는 방향의 반대쪽으로 물러난 자리.
+    const Vector3 focus = XYZ(camera.focus, map.Enabled() ? map.HeightAt(camera.focus) : 0.0f);
+    const float   pitch = ClampF(camera.pitch, 5.0f, 89.9f) * DEG2RAD;
+    const Vector2 ahead = CameraForward(camera.yaw);
+    const float   back  = std::cos(pitch) * camera.distance;
+    const Vector3 eye{ focus.x - ahead.x * back, focus.y - ahead.y * back,
+                       focus.z + std::sin(pitch) * camera.distance };
 
-    Vector2 pan{ 0.0f, 0.0f };
+    Camera3D out{};
+    out.position   = ToRay(eye);   // 시뮬(z-up) -> raylib(y-up)은 반드시 이 경계에서만
+    out.target     = ToRay(focus);
+    out.up         = Vector3{ 0.0f, 1.0f, 0.0f };
+    out.fovy       = CAMERA_FOV_DEG;
+    out.projection = CAMERA_PERSPECTIVE;
+    return out;
+}
+
+bool ScreenRayToGround(const RtsCamera& camera, const TileMap& map, Vector2 screen, Vector2& out)
+{
+    const Camera3D cam    = ToCamera3D(camera, map);
+    const Ray      ray    = GetScreenToWorldRay(screen, cam);
+    const Vector3  origin = FromRay(ray.position);
+    const Vector3  dir    = FromRay(ray.direction);
+
+    if (!map.Enabled())
+    {
+        // 맵이 없으면 지형도 없다: z = 0 평면과 교차
+        if (dir.z > -1.0e-5f) return false;
+        const float t = -origin.z / dir.z;
+        if (t <= 0.0f) return false;
+        out = XY(Vec3Add(origin, Vec3Scale(dir, t)));
+        return true;
+    }
+
+    // 지형은 높이가 있는 연속면이라 평면 교차로는 맞지 않는다. 광선을 따라 행진하며
+    // 높이장 아래로 내려가는 구간을 찾고(ray marching), 그 구간을 이분 탐색으로 다듬는다.
+    const auto gap = [&](float t) {
+        const Vector3 p = Vec3Add(origin, Vec3Scale(dir, t));
+        return p.z - map.HeightAt(XY(p));
+    };
+
+    const float maxT  = CAMERA_MAX_DIST * 3.0f;
+    float       lo    = 0.0f; // 지면 위였던 마지막 지점
+    float       hi    = 0.0f; // 지면 아래로 내려간 첫 지점
+    bool        above = false; // 절벽 옆에서 최대로 줌인하면 눈이 지면 아래일 수 있다
+    bool        found = false;
+    for (float t = 0.0f; t <= maxT; t += RAY_MARCH_STEP)
+    {
+        if (gap(t) > 0.0f)
+        {
+            lo    = t;
+            above = true;
+            continue;
+        }
+        if (!above) continue; // 아직 지면 위로 나온 적이 없으면 교차로 치지 않는다
+        hi    = t;
+        found = true;
+        break;
+    }
+    if (!found) return false;
+
+    for (int i = 0; i < RAY_BISECTIONS; ++i)
+    {
+        const float mid = (lo + hi) * 0.5f;
+        if (gap(mid) <= 0.0f) hi = mid;
+        else lo = mid;
+    }
+
+    const Vector2 ground = XY(Vec3Add(origin, Vec3Scale(dir, hi)));
+    if (ground.x < map.Min().x || ground.y < map.Min().y || ground.x > map.Max().x || ground.y > map.Max().y)
+    {
+        return false; // 맵 밖
+    }
+    out = ground;
+    return true;
+}
+
+void UpdateCameraInput(RtsCamera& camera, const TileMap& map, const KeyBindings& keys, float frameTime)
+{
+    // --- 수평 회전: 키 또는 가운데 버튼 드래그 ---
+    float turn = 0.0f;
+    if (IsKeyDown(keys.rotateLeft)) turn -= 1.0f;
+    if (IsKeyDown(keys.rotateRight)) turn += 1.0f;
+    camera.yaw += turn * CAMERA_YAW_SPEED * frameTime;
+    if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) camera.yaw += GetMouseDelta().x * YAW_PER_PIXEL;
+    camera.yaw = std::fmod(camera.yaw, 360.0f);
+
+    Vector2 pan{ 0.0f, 0.0f }; // x = 화면 오른쪽, y = 화면 아래
     if (IsKeyDown(keys.panLeft) || IsKeyDown(KEY_LEFT))  pan.x -= 1.0f;
     if (IsKeyDown(keys.panRight) || IsKeyDown(KEY_RIGHT)) pan.x += 1.0f;
     if (IsKeyDown(keys.panUp) || IsKeyDown(KEY_UP))    pan.y -= 1.0f;
@@ -389,34 +563,42 @@ void UpdateCameraInput(Camera2D& camera, const TileMap& map, const KeyBindings& 
     const float panLength = std::sqrt(LengthSq(pan));
     if (panLength > 0.0f)
     {
-        // 화면 기준 이동 속도가 일정하도록 줌으로 나눈다 (줌아웃 상태일수록 더 멀리 이동).
-        const float speed = CAMERA_PAN_SPEED / camera.zoom / panLength;
-        camera.target.x += pan.x * speed * frameTime;
-        camera.target.y += pan.y * speed * frameTime;
+        // 화면 기준 이동량이 일정하도록 거리(줌)에 비례시킨다 (멀리서 볼수록 더 멀리 이동).
+        // 이동 방향은 yaw를 따라 돌아간다: 화면 "위"는 언제나 카메라가 보고 있는 앞쪽.
+        const Vector2 ahead = CameraForward(camera.yaw);
+        const Vector2 right = CameraRight(camera.yaw);
+        const float   speed = CAMERA_PAN_SPEED * (camera.distance / CAMERA_START_DIST) / panLength * frameTime;
+        camera.focus.x += (right.x * pan.x - ahead.x * pan.y) * speed;
+        camera.focus.y += (right.y * pan.x - ahead.y * pan.y) * speed;
     }
 
-    // --- 마우스 휠 줌: 커서 아래의 월드 좌표가 그대로 남도록 target을 보정 ---
+    // --- 마우스 휠 줌: 커서 아래의 지상 좌표가 그대로 남도록 focus를 보정 ---
     const float wheel = GetMouseWheelMove();
     if (wheel != 0.0f)
     {
         const Vector2 mouseScreen = GetMousePosition();
-        const Vector2 worldBefore = GetScreenToWorld2D(mouseScreen, camera);
+        Vector2       before{ 0.0f, 0.0f };
+        const bool    hadGround = ScreenRayToGround(camera, map, mouseScreen, before);
 
-        camera.zoom = ClampF(camera.zoom * std::pow(ZOOM_STEP, wheel), CAMERA_MIN_ZOOM, CAMERA_MAX_ZOOM);
+        camera.distance =
+            ClampF(camera.distance * std::pow(ZOOM_STEP, -wheel), CAMERA_MIN_DIST, CAMERA_MAX_DIST);
 
-        const Vector2 worldAfter = GetScreenToWorld2D(mouseScreen, camera);
-        camera.target.x += worldBefore.x - worldAfter.x;
-        camera.target.y += worldBefore.y - worldAfter.y;
+        Vector2 after{ 0.0f, 0.0f };
+        if (hadGround && ScreenRayToGround(camera, map, mouseScreen, after))
+        {
+            camera.focus.x += before.x - after.x;
+            camera.focus.y += before.y - after.y;
+        }
     }
 
     if (map.Enabled())
     {
-        camera.target.x = ClampF(camera.target.x, map.Min().x, map.Max().x);
-        camera.target.y = ClampF(camera.target.y, map.Min().y, map.Max().y);
+        camera.focus.x = ClampF(camera.focus.x, map.Min().x, map.Max().x);
+        camera.focus.y = ClampF(camera.focus.y, map.Min().y, map.Max().y);
     }
 }
 
-void UpdateGameInput(World& world, Camera2D& camera, InputState& state, float alpha, float frameTime)
+void UpdateGameInput(World& world, RtsCamera& camera, InputState& state, float alpha, float frameTime)
 {
     Prune(world, state.selection.units);
     // 안개 속으로 사라진 적은 선택에서 뺀다
@@ -429,8 +611,12 @@ void UpdateGameInput(World& world, Camera2D& camera, InputState& state, float al
     if (IsKeyPressed(state.keys.help)) state.showHelp = !state.showHelp;
     if (IsKeyPressed(state.keys.paths)) state.showPaths = !state.showPaths;
 
-    const Vector2 mouse      = GetMousePosition();
-    const Vector2 worldMouse = GetScreenToWorld2D(mouse, camera);
+    // 마우스가 월드에 닿는 모든 경로는 여기서 한 번 구한 지상 좌표를 쓴다.
+    // (지형과 만나지 않으면 onGround == false: 월드를 가리키는 입력은 무시한다)
+    const Vector2 mouse = GetMousePosition();
+    const Camera3D cam  = ToCamera3D(camera, world.map);
+    Vector2        worldMouse{ 0.0f, 0.0f };
+    const bool     onGround = ScreenRayToGround(camera, world.map, mouse, worldMouse);
 
     UpdateControlGroups(world, camera, state, alpha);
 
@@ -441,6 +627,7 @@ void UpdateGameInput(World& world, Camera2D& camera, InputState& state, float al
         if (IsKeyPressed(state.keys.attackMove)) DoAction(world, state, UiAction::AttackMove);
         if (IsKeyPressed(state.keys.stop)) DoAction(world, state, UiAction::Stop);
         if (IsKeyPressed(state.keys.hold)) DoAction(world, state, UiAction::Hold);
+        if (IsKeyPressed(state.keys.patrol)) DoAction(world, state, UiAction::Patrol);
         if (IsKeyPressed(state.keys.buildBarracks)) DoAction(world, state, UiAction::BuildBarracks);
         if (IsKeyPressed(state.keys.buildDepot)) DoAction(world, state, UiAction::BuildDepot);
         if (IsKeyPressed(state.keys.train) && !owned.buildings.empty() && owned.mobile.empty())
@@ -450,7 +637,10 @@ void UpdateGameInput(World& world, Camera2D& camera, InputState& state, float al
         }
         if (state.sandbox)
         {
-            if (IsKeyPressed(state.keys.spawn)) Issue(world, Command::Spawn(worldMouse, DEBUG_SPAWN_COUNT));
+            if (IsKeyPressed(state.keys.spawn) && onGround)
+            {
+                Issue(world, Command::Spawn(worldMouse, DEBUG_SPAWN_COUNT));
+            }
             if (IsKeyPressed(state.keys.remove)) Issue(world, Command::Remove(state.selection.units));
         }
     }
@@ -459,7 +649,7 @@ void UpdateGameInput(World& world, Camera2D& camera, InputState& state, float al
     const bool hasMap      = world.map.Enabled();
     const bool overMinimap = hasMap && CheckCollisionPointRec(mouse, MinimapRect(world.map));
     const std::vector<UiButton> buttons =
-        state.spectator ? std::vector<UiButton>{} : CommandButtons(world, state.selection, state.keys);
+        state.spectator ? std::vector<UiButton>{} : CommandButtons(world, state.selection, state.keys, state.language);
     const bool overPanel = !state.selection.units.empty() && CheckCollisionPointRec(mouse, CommandPanelRect());
 
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
@@ -474,18 +664,33 @@ void UpdateGameInput(World& world, Camera2D& camera, InputState& state, float al
         else if (state.mode == InputMode::AttackMove && (overMinimap || !overPanel))
         {
             // 맵과 미니맵 어느 쪽을 클릭해도 그 지점으로 공격 이동
+            // (지형을 가리키지 않은 클릭은 무시하고 모드를 유지한다)
+            const bool    valid = overMinimap || onGround;
             const Vector2 where = overMinimap ? MinimapToWorld(world.map, mouse) : worldMouse;
             const Owned   owned = OwnedSelection(world, state.selection);
-            if (!owned.mobile.empty())
+            if (valid && !owned.mobile.empty())
             {
                 Issue(world, Command::AttackMove(owned.mobile, where, IsShiftDown()));
                 Mark(state, where, true);
             }
-            state.mode = InputMode::Normal;
+            if (valid) state.mode = InputMode::Normal;
+        }
+        else if (state.mode == InputMode::Patrol && (overMinimap || !overPanel))
+        {
+            // 클릭한 지점과 지금 자리를 왕복하는 순찰을 건다
+            const bool    valid = overMinimap || onGround;
+            const Vector2 where = overMinimap ? MinimapToWorld(world.map, mouse) : worldMouse;
+            const Owned   owned = OwnedSelection(world, state.selection);
+            if (valid && !owned.mobile.empty())
+            {
+                Issue(world, Command::Patrol(owned.mobile, where));
+                Mark(state, where, true);
+            }
+            if (valid) state.mode = InputMode::Normal;
         }
         else if (overMinimap) state.minimapDrag = true;
         else if (overPanel) { }
-        else if (state.mode == InputMode::Place) PlaceBuilding(world, state, worldMouse);
+        else if (state.mode == InputMode::Place) { if (onGround) PlaceBuilding(world, state, worldMouse); }
         else
         {
             state.selectionInput.dragging          = true;
@@ -496,11 +701,12 @@ void UpdateGameInput(World& world, Camera2D& camera, InputState& state, float al
 
     if (state.minimapDrag)
     {
-        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) camera.target = MinimapToWorld(world.map, mouse);
+        // 미니맵은 위에서 내려다보는 2D 그대로: 지상 평면 좌표를 그대로 초점으로 옮긴다.
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) camera.focus = MinimapToWorld(world.map, mouse);
         else state.minimapDrag = false;
     }
 
-    UpdateSelection(world, camera, state, alpha);
+    UpdateSelection(world, cam, state, alpha);
 
     // --- 오른쪽 버튼 ---
     if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !CancelMode(state) && !state.spectator && !overPanel)
@@ -511,9 +717,14 @@ void UpdateGameInput(World& world, Camera2D& camera, InputState& state, float al
         }
         else
         {
-            UnitHandle handle;
-            const bool hit = PickAt(world, camera, worldMouse, alpha, ViewTeam(state), handle);
-            ContextCommand(world, state, worldMouse, hit ? Resolve(world, handle) : nullptr, handle);
+            UnitHandle  handle;
+            const bool  hit    = PickAt(world, cam, mouse, alpha, ViewTeam(state), handle);
+            const Unit* target = hit ? Resolve(world, handle) : nullptr;
+            // 지형을 못 맞췄어도 개체를 가리켰으면 그 개체의 발밑을 목표로 삼는다.
+            if (onGround || target != nullptr)
+            {
+                ContextCommand(world, state, onGround ? worldMouse : XY(target->position), target, handle);
+            }
         }
     }
 }

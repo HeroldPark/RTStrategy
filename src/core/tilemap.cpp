@@ -31,6 +31,40 @@ Vector2 TileMap::CenterOf(TileCoord t) const
     return Vector2{ origin.x + (t.x + 0.5f) * TILE_SIZE, origin.y + (t.y + 0.5f) * TILE_SIZE };
 }
 
+// 꼭짓점에 닿는 네 타일의 고도 평균. 맵 밖은 가장자리 타일을 연장해 테두리가 꺼지지 않게 한다.
+float TileMap::CornerHeight(int cx, int cy) const
+{
+    if (!Enabled() || levels.empty()) return 0.0f;
+
+    int sum = 0;
+    for (int dy = -1; dy <= 0; ++dy)
+    {
+        for (int dx = -1; dx <= 0; ++dx)
+        {
+            const int tx = std::min(std::max(cx + dx, 0), width - 1);
+            const int ty = std::min(std::max(cy + dy, 0), height - 1);
+            sum += levels[ty * width + tx];
+        }
+    }
+    return sum * 0.25f * TILE_HEIGHT_STEP;
+}
+
+float TileMap::HeightAt(Vector2 ground) const
+{
+    if (!Enabled() || levels.empty()) return 0.0f;
+
+    const float fx = (ground.x - origin.x) / TILE_SIZE;
+    const float fy = (ground.y - origin.y) / TILE_SIZE;
+    const int   cx = static_cast<int>(std::floor(fx));
+    const int   cy = static_cast<int>(std::floor(fy));
+    const float tx = fx - cx;
+    const float ty = fy - cy;
+
+    const float h00 = CornerHeight(cx, cy),     h10 = CornerHeight(cx + 1, cy);
+    const float h01 = CornerHeight(cx, cy + 1), h11 = CornerHeight(cx + 1, cy + 1);
+    return (h00 * (1.0f - tx) + h10 * tx) * (1.0f - ty) + (h01 * (1.0f - tx) + h11 * tx) * ty;
+}
+
 TileMap MakeTileMap(int width, int height)
 {
     TileMap map;
@@ -39,6 +73,7 @@ TileMap MakeTileMap(int width, int height)
     map.origin = Vector2{ -width * TILE_SIZE * 0.5f, -height * TILE_SIZE * 0.5f };
     map.walls.assign(static_cast<std::size_t>(width * height), 0);
     map.occupied.assign(static_cast<std::size_t>(width * height), 0);
+    map.levels.assign(static_cast<std::size_t>(width * height), 0);
     return map;
 }
 
@@ -109,6 +144,24 @@ float SegmentBoxDistSq(Vector2 a, Vector2 b, Vector2 lo, Vector2 hi)
     return best;
 }
 
+// 선분을 따라가며 지나는 타일들 사이에 절벽이 있는지 확인한다.
+// 반 타일 간격으로 표본을 뽑으므로 대각선으로 모서리를 스치는 경우까지 잡아낸다.
+bool SlopeWalkable(const TileMap& map, Vector2 a, Vector2 b)
+{
+    if (!map.Enabled() || map.levels.empty()) return true;
+
+    const float dist  = std::sqrt(LengthSq(Vec2Sub(b, a)));
+    const int   steps = static_cast<int>(dist / (TILE_SIZE * 0.5f)) + 1;
+    TileCoord   prev  = map.TileAt(a);
+    for (int i = 1; i <= steps; ++i)
+    {
+        const TileCoord t = map.TileAt(LerpVec2(a, b, static_cast<float>(i) / static_cast<float>(steps)));
+        if ((t.x != prev.x || t.y != prev.y) && map.StepBlocked(prev.x, prev.y, t.x, t.y)) return false;
+        prev = t;
+    }
+    return true;
+}
+
 } // namespace
 
 // 반지름 radius인 원이 a에서 b까지 갈 수 있는지. 선분이 지나는 타일 열만 검사한다.
@@ -146,7 +199,7 @@ bool LineClear(const TileMap& map, Vector2 a, Vector2 b, float radius)
             if (SegmentBoxDistSq(a, b, lo, hi) < radius * radius) return false;
         }
     }
-    return true;
+    return SlopeWalkable(map, a, b); // 벽이 없어도 절벽이 가로막으면 직선으로 갈 수 없다
 }
 
 Vector2 NearestPassable(const TileMap& map, Vector2 position, float radius)
@@ -252,6 +305,11 @@ bool ParseMap(const std::string& text, MapData& out, std::string& error)
             {
                 out.starts[c - '1'] = TileCoord{ x, y };
                 ++starts[c - '1'];
+            }
+            // 'a'~'j' = 고도 0~9인 평지. '.'은 'a'(고도 0)와 같다.
+            else if (c >= 'a' && c <= 'a' + MAX_TILE_LEVEL)
+            {
+                out.map.levels[y * width + x] = static_cast<std::uint8_t>(c - 'a');
             }
             else if (c != '.')
             {

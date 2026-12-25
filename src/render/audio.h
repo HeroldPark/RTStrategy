@@ -27,6 +27,7 @@ struct AudioWatch
 };
 
 void ResetAudioWatch(const World& world, AudioWatch& watch);
-void ObserveAudio(const World& world, const Camera2D& camera, int viewTeam, AudioWatch& watch);
+// camera: "화면 안인지"를 판단하는 데만 쓴다 (초점에서 얼마나 떨어졌는지)
+void ObserveAudio(const World& world, const RtsCamera& camera, int viewTeam, AudioWatch& watch);
 
 } // namespace rts

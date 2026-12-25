@@ -58,7 +58,7 @@ TEST(Move_ReachesTargetAndStops)
     CHECK(Dist(u.position, u.target) <= ARRIVE_RADIUS);
     CHECK(u.order == UnitOrder::Move); // 도착 후에도 유지 (밀려나면 복귀)
 
-    const Vector2 arrived = u.position;
+    const Vector3 arrived = u.position;
     RunTicks(world, 20);
     CHECK_NEAR(u.position.x, arrived.x, 1e-4);
     CHECK_NEAR(u.position.y, arrived.y, 1e-4);
@@ -98,12 +98,12 @@ TEST(Tick_SavesPreviousPositionBeforeMoving)
 
     // 두 번째 틱: previousPosition이 "첫 틱 이후 위치"로 갱신돼야 한다
     // (첫 틱만 보면 초기값과 같아서 저장 누락을 잡지 못한다)
-    const Vector2 afterFirst = u.position;
+    const Vector3 afterFirst = u.position;
     SimulateTick(world, FIXED_DT);
     CHECK_NEAR(u.previousPosition.x, afterFirst.x, 1e-6);
     CHECK_NEAR(u.previousPosition.y, afterFirst.y, 1e-6);
 
-    const Vector2 mid = RenderPositionOf(u, 0.5f);
+    const Vector3 mid = RenderPositionOf(u, 0.5f);
     CHECK_NEAR(mid.x, (u.previousPosition.x + u.position.x) * 0.5f, 1e-4);
 }
 

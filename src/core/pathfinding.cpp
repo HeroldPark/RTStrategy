@@ -83,8 +83,18 @@ PathResult FindPath(const TileMap& map, Vector2 start, Vector2 goal, float radiu
                 if (!map.Passable(nx, ny)) continue;
                 if (dx != 0 && dy != 0 && (!map.Passable(cx + dx, cy) || !map.Passable(cx, cy + dy))) continue;
 
+                // 절벽은 넘지 못한다. 대각선은 끼고 도는 두 칸까지 모두 올라갈 수 있어야 한다.
+                if (map.StepBlocked(cx, cy, nx, ny)) continue;
+                if (dx != 0 && dy != 0 &&
+                    (map.StepBlocked(cx, cy, cx + dx, cy) || map.StepBlocked(cx, cy, cx, cy + dy)))
+                    continue;
+
                 const int next = ny * width + nx;
-                const int g    = cost[current] + ((dx != 0 && dy != 0) ? kDiagonal : kStraight);
+                // 경사를 오르내리면 더 비싸다 — 평지로 돌아갈 수 있으면 그쪽을 고른다
+                const int climb = std::abs(map.LevelAt(nx, ny) - map.LevelAt(cx, cy));
+                const int step  = (dx != 0 && dy != 0) ? kDiagonal : kStraight;
+                const int g     = cost[current] + step +
+                                  static_cast<int>(step * climb * (SLOPE_COST - 1.0f));
                 if (closed[next] || (cost[next] >= 0 && cost[next] <= g)) continue;
 
                 cost[next]   = g;

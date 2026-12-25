@@ -42,10 +42,12 @@ UnitHandle SpawnUnit(World& world, Vector2 position, UnitKind kind, int team)
     u.team             = static_cast<std::uint8_t>(team);
     u.hp               = StatsOf(kind).maxHp;
     u.radius           = StatsOf(kind).radius;
-    u.position         = position;
-    u.previousPosition = position;
-    u.target           = position;
-    u.navGoal          = position;
+    // 지상 좌표를 받아 그 지점의 지면 높이에 올려놓는다
+    const Vector3 placed = world.map.OnGround(position);
+    u.position         = placed;
+    u.previousPosition = placed;
+    u.target           = placed;
+    u.navGoal          = placed;
     return Allocate(world, std::move(u));
 }
 
@@ -63,8 +65,8 @@ UnitHandle SpawnStructure(World& world, UnitKind kind, int team, int tileX, int 
     u.complete  = complete;
     u.hp        = complete ? stats.maxHp : std::max(1, stats.maxHp / 10);
     u.resources = (kind == UnitKind::Mine) ? GetRules().mineAmount : 0;
-    u.position  = Vector2{ world.map.origin.x + tileX * TILE_SIZE + half,
-                           world.map.origin.y + tileY * TILE_SIZE + half };
+    u.position  = world.map.OnGround(Vector2{ world.map.origin.x + tileX * TILE_SIZE + half,
+                                              world.map.origin.y + tileY * TILE_SIZE + half });
     u.previousPosition = u.position;
     u.target           = u.position;
     u.rally            = u.position;

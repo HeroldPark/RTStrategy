@@ -25,10 +25,10 @@ std::uint32_t Next(std::uint32_t& state) // xorshift32
 }
 
 // 본진 주변에서 지을 자리를 찾는다. 길을 막지 않도록 사방 한 칸을 비운다.
-bool FindSite(const World& world, const Unit& base, UnitKind kind, std::uint32_t& rng, Vector2& out)
+bool FindSite(const World& world, const Unit& base, UnitKind kind, std::uint32_t& rng, Vector3& out)
 {
     const int       size   = StatsOf(kind).tiles;
-    const TileCoord center = world.map.TileAt(base.position);
+    const TileCoord center = world.map.TileAt(XY(base.position));
     const std::uint32_t offset = Next(rng);
 
     for (int ring = 3; ring <= 14; ++ring)
@@ -56,8 +56,8 @@ bool FindSite(const World& world, const Unit& base, UnitKind kind, std::uint32_t
                     free = world.map.Passable(tx, ty);
             if (!free) continue;
 
-            out = Vector2{ world.map.origin.x + (left + size * 0.5f) * TILE_SIZE,
-                           world.map.origin.y + (top + size * 0.5f) * TILE_SIZE };
+            out = world.map.OnGround(Vector2{ world.map.origin.x + (left + size * 0.5f) * TILE_SIZE,
+                                              world.map.origin.y + (top + size * 0.5f) * TILE_SIZE });
             return true;
         }
     }
@@ -132,7 +132,7 @@ void UpdateAi(World& world, AiState& ai)
     {
         const Unit& u = world.units[i];
         if (!u.alive || u.kind != UnitKind::Mine) continue;
-        const float d = LengthSq(Vec2Sub(u.position, base->position));
+        const float d = LengthSq(Vec2Sub(XY(u.position), XY(base->position)));
         if (mineDist < 0.0f || d < mineDist) { mineDist = d; mine = HandleOf(world, i); }
     }
 
@@ -153,7 +153,7 @@ void UpdateAi(World& world, AiState& ai)
     int room     = SupplyCap(world, ai.team) - SupplyUsed(world, ai.team);
 
     auto build = [&](UnitKind kind) {
-        Vector2 where{};
+        Vector3 where{};
         if (nextBuilder >= builders.size() || !FindSite(world, *base, kind, ai.rng, where)) return;
         issue(Command::Build({ builders[nextBuilder++] }, kind, where));
         minerals -= StatsOf(kind).cost;
@@ -195,7 +195,7 @@ void UpdateAi(World& world, AiState& ai)
     {
         if (!u.alive || IsStructure(u.kind) || u.team == ai.team || u.team == TEAM_NEUTRAL) continue;
         if (!CanSee(world, ai.team, u)) continue;
-        if (LengthSq(Vec2Sub(u.position, base->position)) > AI_DEFEND_DIST * AI_DEFEND_DIST) continue;
+        if (LengthSq(Vec2Sub(XY(u.position), XY(base->position))) > AI_DEFEND_DIST * AI_DEFEND_DIST) continue;
         if (!idleSoldiers.empty()) issue(Command::AttackMove(idleSoldiers, u.position));
         return;
     }

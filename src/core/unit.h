@@ -41,7 +41,8 @@ enum class UnitOrder : std::uint8_t
     Attack,     // targetUnit을 추격해 공격
     AttackMove, // target까지 가며 만나는 적을 공격
     Gather,     // targetUnit(광산)에서 캐서 본진에 반납
-    Build       // targetUnit(공사 중인 건물)을 짓는다
+    Build,      // targetUnit(공사 중인 건물)을 짓는다
+    Patrol      // patrolA <-> patrolB를 왕복. 가는 길의 적은 AttackMove처럼 자동 교전한다
 };
 
 // 개체를 가리키는 핸들 = 슬롯 인덱스 + 세대(generation).
@@ -68,27 +69,31 @@ struct Unit
     int           hp         = 1;
     float         radius     = UNIT_RADIUS;
 
-    Vector2 position{ 0.0f, 0.0f };         // 현재(시뮬레이션) 위치. 건물은 중심
-    Vector2 previousPosition{ 0.0f, 0.0f }; // 직전 틱 위치 (렌더 보간용)
+    // x, y = 지상 평면 / z = 지면 높이 (math_util.h의 좌표 규약)
+    Vector3 position{ 0.0f, 0.0f, 0.0f };         // 현재(시뮬레이션) 위치. 건물은 중심
+    Vector3 previousPosition{ 0.0f, 0.0f, 0.0f }; // 직전 틱 위치 (렌더 보간용)
 
     // --- 명령 ---
     UnitOrder            order = UnitOrder::Idle;
-    Vector2              target{ 0.0f, 0.0f }; // Move/AttackMove의 목적지
-    std::vector<Vector2> waypoints;            // target 다음에 차례로 갈 지점
-    UnitHandle           targetUnit;           // Attack/Gather/Build 대상
-    UnitHandle           engage;               // 자동으로 고른 교전 상대
+    Vector3              target{ 0.0f, 0.0f, 0.0f }; // Move/AttackMove의 목적지
+    std::vector<Vector3> waypoints;                  // target 다음에 차례로 갈 지점
+    UnitHandle           targetUnit;                 // Attack/Gather/Build 대상
+    UnitHandle           engage;                     // 자동으로 고른 교전 상대
+    Vector3              patrolA{ 0.0f, 0.0f, 0.0f }; // Patrol의 양 끝점 (target이 지금 향하는 쪽)
+    Vector3              patrolB{ 0.0f, 0.0f, 0.0f };
+    bool                 patrolForward = true;        // true면 target == patrolB 방향으로 가는 중
 
     // --- 이동 ---
-    Vector2              navGoal{ 0.0f, 0.0f }; // 지금 향하는 지점
-    std::vector<Vector2> path;                  // navGoal까지의 중간 지점 (직선으로 갈 수 있으면 비움)
-    bool                 needsPath = false;     // 경로 계산 대기
+    Vector3              navGoal{ 0.0f, 0.0f, 0.0f }; // 지금 향하는 지점
+    std::vector<Vector3> path;                        // navGoal까지의 중간 지점 (직선이면 비움)
+    bool                 needsPath = false;           // 경로 계산 대기
     int                  stuckTicks = 0;
 
     // --- 전투 / 경제 ---
     int           cooldown   = 0;
     std::uint64_t attackTick = 0; // 마지막으로 공격한 틱 + 1 (0 = 없음, 연출용)
     std::uint64_t hitTick    = 0; // 마지막으로 맞은 틱 + 1
-    Vector2       attackPoint{ 0.0f, 0.0f };
+    Vector3       attackPoint{ 0.0f, 0.0f, 0.0f };
     int           carrying   = 0; // 일꾼이 든 광물
     int           workTicks  = 0; // 채집 진행
     int           resources  = 0; // 광산 잔량
@@ -99,34 +104,36 @@ struct Unit
     bool                  complete = true;
     int                   progress = 0; // 건설 또는 생산 진행 틱
     std::vector<UnitKind> queue;        // 생산 대기열
-    Vector2               rally{ 0.0f, 0.0f };
+    Vector3               rally{ 0.0f, 0.0f, 0.0f };
     bool                  hasRally = false;
 };
 
-// 건물/광산이 차지하는 사각형
+// 건물/광산이 지상 평면에서 차지하는 사각형 (높이는 position.z)
 inline Rectangle FootprintOf(const Unit& u)
 {
     const float size = StatsOf(u.kind).tiles * TILE_SIZE;
     return Rectangle{ u.position.x - size * 0.5f, u.position.y - size * 0.5f, size, size };
 }
 
-// 개체 몸체에서 point에 가장 가까운 점까지의 거리 (몸체 안이면 0)
-inline float DistanceToBody(const Unit& u, Vector2 point)
+// 개체 몸체에서 point에 가장 가까운 점까지의 거리 (몸체 안이면 0). 높이차를 포함한다.
+inline float DistanceToBody(const Unit& u, Vector3 point)
 {
     if (IsStructure(u.kind))
     {
         const Rectangle r = FootprintOf(u);
         const Vector2 nearest{ ClampF(point.x, r.x, r.x + r.width), ClampF(point.y, r.y, r.y + r.height) };
-        return std::sqrt(LengthSq(Vec2Sub(point, nearest)));
+        const float   flat = LengthSq(Vec2Sub(XY(point), nearest));
+        const float   dz   = point.z - u.position.z;
+        return std::sqrt(flat + dz * dz);
     }
-    return std::fmax(0.0f, std::sqrt(LengthSq(Vec2Sub(point, u.position))) - u.radius);
+    return std::fmax(0.0f, std::sqrt(LengthSq(Vec3Sub(point, u.position))) - u.radius);
 }
 
 // 이전 틱 위치와 현재 틱 위치 사이를 alpha(0~1)로 보간한 "그리는 위치".
 // 시뮬레이션은 20Hz로만 갱신되지만 렌더링은 60fps이므로, 이 보간 덕분에 부드럽게 움직인다.
-inline Vector2 RenderPositionOf(const Unit& u, float alpha)
+inline Vector3 RenderPositionOf(const Unit& u, float alpha)
 {
-    return LerpVec2(u.previousPosition, u.position, alpha);
+    return LerpVec3(u.previousPosition, u.position, alpha);
 }
 
 } // namespace rts

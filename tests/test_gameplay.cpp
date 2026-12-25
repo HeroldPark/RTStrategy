@@ -29,6 +29,20 @@ TileMap Draw(std::initializer_list<const char*> rows)
     return map;
 }
 
+// 고도가 있는 맵을 문자열 그림으로 만든다 ('a'~'j' = 고도 0~9)
+TileMap DrawHeight(std::initializer_list<const char*> rows)
+{
+    TileMap map = MakeTileMap(static_cast<int>(std::strlen(*rows.begin())), static_cast<int>(rows.size()));
+    int y = 0;
+    for (const char* row : rows)
+    {
+        for (int x = 0; row[x] != '\0'; ++x)
+            map.levels[y * map.width + x] = static_cast<std::uint8_t>(row[x] - 'a');
+        ++y;
+    }
+    return map;
+}
+
 Vector2 At(const TileMap& map, int x, int y) { return map.CenterOf(TileCoord{ x, y }); }
 
 World Field(int width, int height)
@@ -48,7 +62,7 @@ int CountKind(const World& world, UnitKind kind, int team)
 
 bool InWall(const World& world, const Unit& u)
 {
-    return !CircleClear(world.map, u.position, u.radius - 1.0f);
+    return !CircleClear(world.map, XY(u.position), u.radius - 1.0f);
 }
 
 MapData DefaultMap()
@@ -168,8 +182,8 @@ TEST(Move_GroupPassesNarrowGapWithoutEnteringWalls)
     for (int t = 0; t < 20 * 20; ++t)
     {
         SimulateTick(world, FIXED_DT);
-        for (const Unit& u : world.units) CHECK(world.map.Passable(world.map.TileAt(u.position).x,
-                                                                  world.map.TileAt(u.position).y));
+        for (const Unit& u : world.units) CHECK(world.map.Passable(world.map.TileAt(XY(u.position)).x,
+                                                                  world.map.TileAt(XY(u.position)).y));
     }
     for (const Unit& u : world.units) CHECK(Dist(u.position, u.target) <= 4.0f);
 }
@@ -213,6 +227,48 @@ TEST(Path_RequestsAreLimitedPerTick)
 // ---------------------------------------------------------------------------
 // 단계 3: 전투
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 지형 높이 (3D)
+// ---------------------------------------------------------------------------
+TEST(Terrain_UnitRidesTheGroundSurface)
+{
+    World world;
+    world.map = DrawHeight({ "aaaabbbb", "aaaabbbb", "aaaabbbb" }); // 오른쪽 절반이 한 단 높다
+    const UnitHandle h = SpawnUnit(world, At(world.map, 0, 1));
+
+    // 생성 직후부터 지면에 붙어 있어야 한다
+    const Unit* u = Resolve(world, h);
+    CHECK_NEAR(u->position.z, world.map.HeightAt(XY(u->position)), 1e-4);
+    const float startZ = u->position.z;
+
+    EnqueueCommand(world, Command::Move({ h }, At(world.map, 7, 1)));
+    RunTicks(world, 20 * 12);
+
+    u = Resolve(world, h);
+    CHECK(u->position.z > startZ);                                    // 언덕을 올라갔다
+    CHECK_NEAR(u->position.z, world.map.HeightAt(XY(u->position)), 1e-3); // 떠 있거나 파묻히지 않는다
+}
+
+TEST(Terrain_CliffBlocksPathButRampDoesNot)
+{
+    // pass 0 = 고도차 3(절벽, 통행 불가) / pass 1 = 고도차 1(경사, 통행 가능)
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const char* high = (pass == 0) ? "aaaaaadddddd" : "aaaaaabbbbbb";
+        World world;
+        world.map = DrawHeight({ high, high, high, high, high });
+
+        const UnitHandle h = SpawnUnit(world, At(world.map, 1, 2));
+        EnqueueCommand(world, Command::Move({ h }, At(world.map, 10, 2)));
+        RunTicks(world, 20 * 25);
+
+        const Unit*  u    = Resolve(world, h);
+        const float  edge = world.map.origin.x + 6 * TILE_SIZE; // 고도가 바뀌는 경계
+        if (pass == 0) CHECK(u->position.x < edge);             // 절벽에 막혀 넘어가지 못한다
+        else CHECK(Dist(u->position, At(world.map, 10, 2)) <= WAYPOINT_RADIUS + 1.0f);
+    }
+}
+
 TEST(Combat_NoAttackOutOfRangeWhenHolding)
 {
     World world = MakeWorld({ { 0.0f, 0.0f } });
@@ -260,6 +316,36 @@ TEST(Combat_AttackMoveEngagesButMoveDoesNot)
         CHECK((Resolve(world, enemy) == nullptr) == (pass == 1));
         CHECK(Dist(world.units[0].position, Vector2{ 700.0f, 0.0f }) <= WAYPOINT_RADIUS + 1.0f);
     }
+}
+
+TEST(Patrol_BouncesBetweenStartAndClickedPoint)
+{
+    World world = MakeWorld({ { 0.0f, 0.0f } });
+    const auto mine = std::vector<UnitHandle>{ HandleOf(world, 0) };
+    EnqueueCommand(world, Command::Patrol(mine, Vector2{ 300.0f, 0.0f }));
+
+    bool reachedB = false, returnedToA = false;
+    for (int i = 0; i < 20 * 40 && !returnedToA; ++i)
+    {
+        SimulateTick(world, FIXED_DT);
+        CHECK(world.units[0].order == UnitOrder::Patrol); // 끝까지 순찰을 유지한다 (Move처럼 끝나지 않음)
+        if (Dist(world.units[0].position, Vector2{ 300.0f, 0.0f }) <= WAYPOINT_RADIUS + 1.0f) reachedB = true;
+        if (reachedB && Dist(world.units[0].position, Vector2{ 0.0f, 0.0f }) <= WAYPOINT_RADIUS + 1.0f)
+            returnedToA = true;
+    }
+    CHECK(reachedB);
+    CHECK(returnedToA);
+}
+
+TEST(Combat_PatrolEngagesEnemyOnRouteThenResumes)
+{
+    World world = MakeWorld({ { 0.0f, 0.0f } });
+    const UnitHandle enemy = SpawnUnit(world, Vector2{ 300.0f, 90.0f }, UnitKind::Worker, TEAM_ENEMY);
+    const auto mine = std::vector<UnitHandle>{ HandleOf(world, 0) };
+    EnqueueCommand(world, Command::Patrol(mine, Vector2{ 700.0f, 0.0f }));
+    RunTicks(world, 20 * 15);
+    CHECK(Resolve(world, enemy) == nullptr);       // 순찰하다 만난 적을 처치하고
+    CHECK(world.units[0].order == UnitOrder::Patrol); // 명령이 Attack/Idle로 안 바뀌고 순찰을 유지한다
 }
 
 TEST(Command_CannotControlOtherTeam)
@@ -425,7 +511,7 @@ TEST(Map_DefaultIsConnected)
     const World world = CreateMatch(DefaultMap());
     Vector2 bases[3]{};
     for (const Unit& u : world.units)
-        if (u.alive && u.kind == UnitKind::Base) bases[u.team] = u.position;
+        if (u.alive && u.kind == UnitKind::Base) bases[u.team] = XY(u.position);
     for (const Unit& u : world.units)
     {
         if (!u.alive || u.kind != UnitKind::Mine) continue;

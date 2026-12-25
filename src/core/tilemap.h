@@ -1,11 +1,16 @@
 // ============================================================================
-//  tilemap.h - 타일 맵 (지형 + 건물 점유), 통행 판정, 시야선, 원-타일 충돌
+//  tilemap.h - 타일 맵 (지형 + 고도 + 건물 점유), 통행 판정, 시야선, 원-타일 충돌
 //
-//  width/height가 0이면 "맵 없음": 어디든 통행 가능하고 경계도 없다 (단위 테스트용).
+//  width/height가 0이면 "맵 없음": 어디든 통행 가능하고 평평하며 경계도 없다 (단위 테스트용).
+//
+//  [고도] 타일마다 0~MAX_TILE_LEVEL의 고도 단계를 갖는다. 실제 월드 높이는 타일 꼭짓점
+//  높이를 이중선형 보간한 연속면이라(HeightAt) 경사가 부드럽다. 인접 타일의 고도차가
+//  MAX_WALKABLE_STEP을 넘으면 절벽이라 그 경계로는 지나갈 수 없다(StepBlocked).
 // ============================================================================
 #pragma once
 
 #include "core/config.h"
+#include "core/math_util.h"
 #include "raylib.h"
 
 #include <cstdint>
@@ -25,9 +30,10 @@ struct TileMap
 {
     int                       width  = 0;
     int                       height = 0;
-    Vector2                   origin{ 0.0f, 0.0f }; // 타일 (0,0)의 왼쪽 위 월드 좌표
+    Vector2                   origin{ 0.0f, 0.0f }; // 타일 (0,0)의 왼쪽 위 지상 좌표
     std::vector<std::uint8_t> walls;                // 1 = 지형 벽
     std::vector<std::uint8_t> occupied;             // 1 = 건물/광산이 차지
+    std::vector<std::uint8_t> levels;               // 고도 단계 (0 = 기준 지면)
     std::uint32_t             version = 0;          // 통행 정보가 바뀔 때마다 +1 (경로 재확인용)
 
     bool Enabled() const { return width > 0 && height > 0; }
@@ -40,6 +46,25 @@ struct TileMap
         return InBounds(x, y) && walls[y * width + x] == 0 && occupied[y * width + x] == 0;
     }
     void SetOccupied(int x, int y, int size, bool value);
+
+    // 타일의 고도 단계. 맵 밖/맵 없음은 0. levels가 비어 있으면(옛 맵) 평지로 본다.
+    int LevelAt(int x, int y) const
+    {
+        if (!Enabled() || levels.empty() || !InBounds(x, y)) return 0;
+        return levels[y * width + x];
+    }
+    // 두 인접 타일 사이가 절벽이라 지나갈 수 없는지
+    bool StepBlocked(int ax, int ay, int bx, int by) const
+    {
+        const int d = LevelAt(ax, ay) - LevelAt(bx, by);
+        return (d < 0 ? -d : d) > MAX_WALKABLE_STEP;
+    }
+    // 타일 꼭짓점 (cx, cy)의 높이: 그 점에 닿는 타일들의 고도 평균 (경사를 부드럽게)
+    float CornerHeight(int cx, int cy) const;
+    // 지상 좌표에서의 지면 높이 (꼭짓점 높이의 이중선형 보간)
+    float HeightAt(Vector2 ground) const;
+    // 지상 좌표를 그 지점의 지면에 올려놓은 월드 좌표
+    Vector3 OnGround(Vector2 ground) const { return XYZ(ground, HeightAt(ground)); }
 
     TileCoord TileAt(Vector2 world) const;
     Vector2   CenterOf(TileCoord t) const;
@@ -63,7 +88,8 @@ Vector2 NearestPassable(const TileMap& map, Vector2 position, float radius);
 Vector2 PushOutOfWalls(const TileMap& map, Vector2 position, Vector2 previous, float radius);
 
 // --- 맵 파일 ---
-//  '.' 땅, '#' 벽, '$' 광산(2x2의 왼쪽 위), '1'/'2' 팀 본진(3x3의 왼쪽 위)
+//  '.' 땅(고도 0), '#' 벽, '$' 광산(2x2의 왼쪽 위), '1'/'2' 팀 본진(3x3의 왼쪽 위),
+//  'a'~'j' 고도 0~9인 땅 ('.'은 'a'와 같다). 벽/광산/본진 타일은 고도 0으로 고정된다.
 struct MapData
 {
     TileMap                map;

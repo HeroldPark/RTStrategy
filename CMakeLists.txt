@@ -81,6 +81,7 @@ add_executable(rts_starter
     src/input/ui.cpp
     src/render/audio.cpp
     src/render/render.cpp
+    src/render/strings.cpp
     src/platform/platform.cpp
     src/platform/settings.cpp
 )
