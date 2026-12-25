@@ -57,6 +57,13 @@ float TileMap::HeightAt(Vector2 ground) const
     const float fy = (ground.y - origin.y) / TILE_SIZE;
     const int   cx = static_cast<int>(std::floor(fx));
     const int   cy = static_cast<int>(std::floor(fy));
+
+    // 절벽에 접한 타일은 이웃과 높이를 섞지 않고 제 고도로 평평하게 둔다.
+    // 그래야 고원 윗면이 평평해지고 경계가 진짜 수직 단차가 된다 — 높이가 두 값이어야
+    // 하는 곳이라 연속 함수로는 표현할 수 없고, 여기서 끊어 주는 것이 맞다.
+    // (걸어 올라갈 수 있는 경사로는 절벽이 아니므로 아래 보간을 그대로 탄다.)
+    if (BordersCliff(cx, cy)) return LevelAt(cx, cy) * TILE_HEIGHT_STEP;
+
     const float tx = fx - cx;
     const float ty = fy - cy;
 

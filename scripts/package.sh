@@ -44,7 +44,7 @@ rm -rf "${STAGE}"
 mkdir -p "${STAGE}"
 install -m 755 "${BUILD_DIR}/rts_starter" "${STAGE}/rts_starter"
 strip "${STAGE}/rts_starter"
-cp -r "${ROOT}/assets" "${STAGE}/assets"   # 폰트(+OFL), 그림, 소리, 맵, 밸런스 데이터 — 실행 파일 옆에 있어야 함
+cp -r "${ROOT}/assets" "${STAGE}/assets"   # 폰트(+OFL), 그림, 소리, 셰이더, 맵, 밸런스 데이터 — 실행 파일 옆에 있어야 함
 cp "${ROOT}/docs/5. 사용자 설명서.md" "${STAGE}/MANUAL.md"
 GLIBC_MIN="$(objdump -T "${STAGE}/rts_starter" | grep -oE 'GLIBC_[0-9.]+' | sed 's/GLIBC_//' | sort -Vu | tail -1)"
 

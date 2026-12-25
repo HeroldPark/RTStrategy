@@ -87,13 +87,16 @@ add_executable(rts_starter
 )
 target_link_libraries(rts_starter PRIVATE rts_core raylib rts_warnings)
 
-# 에셋(폰트 등)을 실행 파일 옆 assets/로 복사한다.
+# 에셋(폰트, 그림, 소리, 셰이더, 맵, 밸런스 데이터)을 실행 파일 옆 assets/로 복사한다.
 # 게임은 GetApplicationDirectory() 기준으로 찾으므로 어느 디렉터리에서 실행해도 된다.
-add_custom_command(TARGET rts_starter POST_BUILD
+# POST_BUILD가 아니라 ALL 커스텀 타깃인 이유: POST_BUILD는 실행 파일을 다시 링크할 때만 돌아서
+# 셰이더나 그림만 고치면 복사가 안 된 채 예전 에셋으로 실행된다 (셰이더 수정 때 바로 걸린다).
+add_custom_target(rts_assets ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_SOURCE_DIR}/assets $<TARGET_FILE_DIR:rts_starter>/assets
     COMMENT "Copying assets/ next to rts_starter"
 )
+add_dependencies(rts_assets rts_starter)
 
 # ---------------------------------------------------------------------------
 # 단위 테스트: ctest --test-dir build --output-on-failure

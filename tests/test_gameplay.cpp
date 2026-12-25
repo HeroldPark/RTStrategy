@@ -249,6 +249,47 @@ TEST(Terrain_UnitRidesTheGroundSurface)
     CHECK_NEAR(u->position.z, world.map.HeightAt(XY(u->position)), 1e-3); // 떠 있거나 파묻히지 않는다
 }
 
+TEST(Terrain_PlateauTopIsFlatAndCliffIsAHardStep)
+{
+    // 왼쪽 평지(고도 0) | 오른쪽 대지(고도 2). 2단계 차이라 절벽이다.
+    World world;
+    world.map = DrawHeight({ "aaaacccc", "aaaacccc", "aaaacccc" });
+    const TileMap& m = world.map;
+
+    // 대지 윗면은 평평해야 한다 — 꼭짓점 평균으로 비스듬히 깎이면 수직 절벽을 그릴 수 없다.
+    const float top = 2 * TILE_HEIGHT_STEP;
+    for (int x = 4; x < 8; ++x) CHECK_NEAR(m.HeightAt(At(m, x, 1)), top, 1e-3);
+    // 평지 쪽도 절벽에 접한 칸까지 평평하게 0이어야 한다
+    for (int x = 0; x < 4; ++x) CHECK_NEAR(m.HeightAt(At(m, x, 1)), 0.0f, 1e-3);
+
+    // 경계를 가로지르면 중간 높이 없이 한 번에 뛴다 (= 수직 단차)
+    const float edge = m.origin.x + 4 * TILE_SIZE;
+    CHECK_NEAR(m.HeightAt(Vector2{ edge - 1.0f, At(m, 0, 1).y }), 0.0f, 1e-3);
+    CHECK_NEAR(m.HeightAt(Vector2{ edge + 1.0f, At(m, 0, 1).y }), top, 1e-3);
+}
+
+TEST(Terrain_RampStaysSmooth)
+{
+    // 고도 0 -> 1 -> 2: 모두 1단계 차이라 절벽이 아니고, 걸어 올라갈 수 있는 경사로다.
+    World world;
+    world.map = DrawHeight({ "aabbcc", "aabbcc", "aabbcc" });
+    const TileMap& m = world.map;
+
+    // 경사로는 평평하게 끊기지 않고 부드럽게 이어져야 한다 (가로지르며 단조 증가)
+    float previous = -1.0f;
+    int   rises    = 0;
+    for (int step = 0; step <= 40; ++step)
+    {
+        const float x = m.origin.x + (0.5f + step * 5.0f / 40.0f) * TILE_SIZE;
+        const float h = m.HeightAt(Vector2{ x, At(m, 0, 1).y });
+        CHECK(h >= previous - 1e-4f);              // 내려가지 않는다
+        if (h > previous + 1e-4f) ++rises;
+        previous = h;
+    }
+    CHECK(rises > 10); // 계단 두 칸이 아니라 연속적으로 올라간다
+    CHECK_NEAR(previous, 2 * TILE_HEIGHT_STEP, 1.0f);
+}
+
 TEST(Terrain_CliffBlocksPathButRampDoesNot)
 {
     // pass 0 = 고도차 3(절벽, 통행 불가) / pass 1 = 고도차 1(경사, 통행 가능)

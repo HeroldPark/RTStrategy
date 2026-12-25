@@ -162,26 +162,130 @@ def mine():
     img.resize((size, size), Image.LANCZOS).save(ROOT / "sprites" / "mine.png")
 
 
-def tiles():
-    sheet = Image.new("RGBA", (40 * 6, 40))
-    rng = random.Random(11)
-    for v in range(4):  # 땅 4종
-        tile = Image.new("RGBA", (40, 40), (38, 46, 44, 255))
-        d = ImageDraw.Draw(tile)
+# 바닥 재질 타일: (이름, 변형 수). render.cpp의 kMaterialColumn/kMaterialVariants와 순서가 같아야 한다.
+# 해상도를 올리면 무늬가 또렷해져서 변형이 적을수록 "같은 그림이 반복된다"가 바로 눈에 띈다.
+# 그래서 해상도와 함께 변형 수도 늘렸다.
+GROUND_TILES = [("grass", 4), ("dirt", 3), ("sand", 3), ("mud", 3), ("gravel", 3), ("stone", 3), ("rock", 3)]
+
+# 타일 한 칸의 픽셀 수. 월드에서 타일 한 변은 TILE_SIZE(40)이므로 이 값 / 40 = 월드 단위당 텍셀
+# 밀도다. render.cpp의 kTilePixels와 반드시 같아야 한다 (UV 인셋 계산에 쓰인다).
+TILE_PX = 128
+
+# 재질마다 바탕 밝기만 조금 다르게 둔다. 큰 색은 넣지 않는다 (렌더러의 정점 색이 입힌다).
+# 로더가 ImageColorBrightness(+46)로 한 번 밝히므로 여기서는 그만큼 낮은 값을 쓴다.
+TILE_BASE = {"grass": 168, "dirt": 170, "sand": 176, "mud": 160, "gravel": 166, "stone": 172, "rock": 108}
+
+# 중립에서 아주 조금만 벗어난 색 치우침 (R쪽 +, B쪽 -). 정점 색과 싸우지 않을 만큼만 넣어
+# 텍셀 단위 색 변화를 만든다 — 완전한 회색조면 같은 재질 면이 통째로 한 색으로 보인다.
+TILE_WARMTH = {"grass": 5, "dirt": 9, "sand": 10, "mud": 7, "gravel": 4, "stone": 3, "rock": 4}
+
+
+def gray(v):
+    v = max(0, min(255, int(v)))
+    return (v, v, v, 255)
+
+
+def noise_layer(size, cells, rng, amp):
+    """cells x cells 난수를 size로 부드럽게 확대한 -amp~+amp 얼룩. 저주파 변화를 만든다."""
+    small = Image.new("L", (cells, cells))
+    small.putdata([rng.randrange(256) for _ in range(cells * cells)])
+    big = small.resize((size, size), Image.BICUBIC)
+    px = big.load()
+    return [[(px[x, y] - 128) * amp / 128.0 for x in range(size)] for y in range(size)]
+
+
+def ground_tile(kind, rng):
+    """바닥 재질 한 칸(TILE_PX). 명암 요철이 주이고 색 치우침은 아주 약하게만 넣는다.
+    재질의 색 자체는 render.cpp가 정점 색으로 곱한다."""
+    n = TILE_PX
+    s = n / 40.0  # 예전 40px 기준으로 잡아 둔 크기/개수를 그대로 쓰기 위한 배율
+    g = TILE_BASE[kind]
+    tile = Image.new("RGBA", (n, n), gray(g))
+    d = ImageDraw.Draw(tile)
+
+    def ri(a, b):
+        return rng.randint(int(a * s), int(b * s))
+
+    def rp():
+        return rng.randrange(n), rng.randrange(n)
+
+    # 큰 무늬(얼룩·돌판)는 타일에서 차지하는 비율을 예전과 같게 두고 개수도 그대로 둔다.
+    # 올라간 해상도는 "한 알갱이를 몇 픽셀로 그리느냐"에만 쓴다 -> 무늬가 뭉개지지 않고 선명해진다.
+    # 1px짜리 잔 알갱이만 넓이에 비례(s*s)해 늘린다.
+    if kind == "grass":  # 잔디: 짧은 세로 획이 촘촘하게
+        for _ in range(int(190 * s * s)):
+            x, y = rp()
+            d.line([x, y, x + rng.randint(-1, 1) * int(s), y - ri(1, 3)], fill=gray(g + rng.randint(-26, 20)))
+    elif kind == "dirt":  # 흙: 부드러운 얼룩 + 잔 알갱이 + 마른 금
         for _ in range(26):
-            x, y = rng.randrange(40), rng.randrange(40)
-            g = rng.randrange(-8, 10)
-            d.rectangle([x, y, x + rng.randrange(1, 4), y + rng.randrange(1, 3)], fill=(38 + g, 46 + g, 44 + g, 255))
-        sheet.paste(tile, (v * 40, 0))
-    for v in range(2):  # 벽 2종
-        tile = Image.new("RGBA", (40, 40), (78, 72, 66, 255))
-        d = ImageDraw.Draw(tile)
+            x, y, r = *rp(), ri(3, 8)
+            d.ellipse([x - r, y - r, x + r, y + r], fill=gray(g + rng.randint(-15, 13)))
+        for _ in range(int(110 * s * s)):
+            d.point(rp(), fill=gray(g + rng.randint(-26, 22)))
+        for _ in range(10):
+            x, y = rp()
+            d.line([x, y, x + ri(-6, 6), y + ri(-6, 6)], fill=gray(g - rng.randint(10, 20)))
+    elif kind == "sand":  # 모래: 고운 입자 + 옅은 물결
+        step = max(2, int(4 * s))
+        for y in range(0, n + 1, step):
+            pts = [(x, y + ri(-1, 1) + int(math.sin(x / (9.0 * s)) * 1.5 * s)) for x in range(0, n + 1, step)]
+            d.line(pts, fill=gray(g + rng.randint(-9, 9)))
+        for _ in range(int(300 * s * s)):
+            d.point(rp(), fill=gray(g + rng.randint(-13, 13)))
+    elif kind == "mud":  # 진흙: 매끈한 바탕에 고인 자국과 갈라짐
+        for _ in range(8):
+            x, y, r = *rp(), ri(4, 10)
+            d.ellipse([x - r, y - r, x + r, y + r], fill=gray(g - rng.randint(5, 17)))
+        for _ in range(9):
+            x, y = rp()
+            pts = [(x, y)]
+            for _ in range(4):
+                x, y = x + ri(-7, 7), y + ri(-7, 7)
+                pts.append((x, y))
+            d.line(pts, fill=gray(g - rng.randint(20, 32)), width=max(1, int(s * 0.5)))
+    elif kind == "gravel":  # 자갈: 작은 돌이 빽빽하게 (두 크기로 섞어 단조롭지 않게)
+        for big, count in ((True, 40), (False, 170)):
+            for _ in range(count):
+                x, y = rp()
+                r = ri(2.0, 3.6) if big else ri(0.8, 1.8)
+                d.ellipse([x - r, y - r, x + r, y + r], fill=gray(g + rng.randint(-28, 28)), outline=gray(g - 36))
+    elif kind == "stone":  # 돌: 큰 판과 갈라진 틈
+        for _ in range(6):
+            x, y = rp()
+            pts = [(x + ri(-13, 13), y + ri(-13, 13)) for _ in range(5)]
+            d.polygon(pts, fill=gray(g + rng.randint(-13, 11)), outline=gray(g - 26))
+        for _ in range(8):
+            d.line([*rp(), *rp()], fill=gray(g - 28))
+    else:  # rock: 벽과 절벽 수직 면에 쓰는 덩어리진 바위
         for _ in range(7):
-            x, y, r = rng.randrange(4, 36), rng.randrange(4, 36), rng.randrange(5, 11)
-            g = rng.randrange(-14, 24)
-            d.ellipse([x - r, y - r, x + r, y + r], fill=(108 + g, 100 + g, 90 + g, 255), outline=(48, 44, 40, 255))
-        sheet.paste(tile, ((4 + v) * 40, 0))
-    sheet.save(ROOT / "sprites" / "tiles.png")
+            x, y, r = rng.randrange(int(4 * s), n - int(4 * s)), rng.randrange(int(4 * s), n - int(4 * s)), ri(5, 11)
+            d.ellipse([x - r, y - r, x + r, y + r], fill=gray(g + rng.randint(-14, 24)), outline=gray(48))
+
+    # 중간 주파수 얼룩 + 아주 약한 색 치우침. 타일보다 큰 저주파 얼룩은 일부러 넣지 않는다 —
+    # 타일마다 같은 큰 무늬가 생겨 땅 전체에 격자가 보이게 되기 때문이다. 타일 사이의 변화는
+    # 저주파 무늬가 아니라 위의 변형 수(GROUND_TILES)로 만든다.
+    medium = noise_layer(n, 20, rng, 5.0)
+    warm = noise_layer(n, 24, rng, TILE_WARMTH[kind])
+    px = tile.load()
+    for y in range(n):
+        for x in range(n):
+            v = px[x, y][0] + medium[y][x]
+            w = warm[y][x]
+            px[x, y] = (max(0, min(255, int(v + w))), max(0, min(255, int(v))), max(0, min(255, int(v - w))), 255)
+    return tile
+
+
+def tiles():
+    columns = sum(count for _, count in GROUND_TILES)
+    sheet = Image.new("RGBA", (TILE_PX * columns, TILE_PX))
+    rng = random.Random(11)
+    x = 0
+    for kind, count in GROUND_TILES:
+        for _ in range(count):
+            sheet.paste(ground_tile(kind, rng), (x * TILE_PX, 0))
+            x += 1
+    # 알파를 쓰지 않는 그림이라 RGB로 저장한다 (노이즈가 많아 파일이 커지기 쉽다)
+    sheet.convert("RGB").save(ROOT / "sprites" / "tiles.png", optimize=True)
 
 
 RATE = 22050

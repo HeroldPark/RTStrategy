@@ -59,6 +59,13 @@ struct TileMap
         const int d = LevelAt(ax, ay) - LevelAt(bx, by);
         return (d < 0 ? -d : d) > MAX_WALKABLE_STEP;
     }
+    // 네 이웃 중 하나라도 절벽으로 끊겨 있는 타일인지.
+    // 이런 타일은 높이를 이웃과 섞지 않고 제 고도로 평평하게 둔다(아래 HeightAt 참고).
+    bool BordersCliff(int x, int y) const
+    {
+        return StepBlocked(x, y, x - 1, y) || StepBlocked(x, y, x + 1, y) ||
+               StepBlocked(x, y, x, y - 1) || StepBlocked(x, y, x, y + 1);
+    }
     // 타일 꼭짓점 (cx, cy)의 높이: 그 점에 닿는 타일들의 고도 평균 (경사를 부드럽게)
     float CornerHeight(int cx, int cy) const;
     // 지상 좌표에서의 지면 높이 (꼭짓점 높이의 이중선형 보간)
