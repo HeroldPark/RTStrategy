@@ -73,9 +73,11 @@ void UpdateAi(World& world, AiState& ai)
     const Unit* base      = nullptr;
     const Unit* enemyBase = nullptr;
     UnitHandle  baseHandle, enemyBaseHandle;
-    int         depotsBuilding = 0, barracksCount = 0, workerCount = 0;
+    int         depotsBuilding = 0, barracksCount = 0, airfieldCount = 0, carrierCount = 0, workerCount = 0;
 
-    std::vector<UnitHandle> idleWorkers, gatherers, soldiers, idleSoldiers, barracks, sites;
+    // 병사·전투기·모함을 함께 "병력(army)"으로 다룬다: 방어도 공격도 같이 나간다.
+    // (드론은 모함에 매여 움직이므로 명령 대상이 아니다)
+    std::vector<UnitHandle> idleWorkers, gatherers, idleArmy, barracks, airfields, carriers, sites;
     std::vector<char>       hasBuilder(world.units.size(), 0);
 
     for (std::uint32_t i = 0; i < world.units.size(); ++i)
@@ -100,6 +102,10 @@ void UpdateAi(World& world, AiState& ai)
             ++barracksCount;
             if (u.complete) barracks.push_back(h);
             break;
+        case UnitKind::Airfield:
+            ++airfieldCount;
+            if (u.complete) airfields.push_back(h);
+            break;
         case UnitKind::Depot:
             if (!u.complete) ++depotsBuilding;
             break;
@@ -110,11 +116,17 @@ void UpdateAi(World& world, AiState& ai)
             if (u.order == UnitOrder::Build && Resolve(world, u.targetUnit) != nullptr)
                 hasBuilder[u.targetUnit.index] = 1;
             break;
-        case UnitKind::Soldier:
-            soldiers.push_back(h);
-            // 도착해서 Move로 남아 있는 병사도 쉬는 것으로 본다
-            if (u.order == UnitOrder::Idle || u.order == UnitOrder::Move) idleSoldiers.push_back(h);
+        case UnitKind::Carrier:
+            ++carrierCount;
+            carriers.push_back(h);
+            if (u.order == UnitOrder::Idle || u.order == UnitOrder::Move) idleArmy.push_back(h);
             break;
+        case UnitKind::Soldier:
+        case UnitKind::Fighter:
+            // 도착해서 Move로 남아 있는 병력도 쉬는 것으로 본다
+            if (u.order == UnitOrder::Idle || u.order == UnitOrder::Move) idleArmy.push_back(h);
+            break;
+        case UnitKind::Drone: break; // 모함이 알아서 내보내고 거둔다
         case UnitKind::Mine: break;
         }
     }
@@ -170,6 +182,12 @@ void UpdateAi(World& world, AiState& ai)
     if (barracksCount < wantedBarracks && minerals >= StatsOf(UnitKind::Barracks).cost)
         build(UnitKind::Barracks);
 
+    // 공항은 지금 짓고 싶은 만큼 병영을 세운 뒤에 (최소 하나는 있어야 한다).
+    // 지상 병력 없이 공군부터 가면 초반에 그냥 밀린다.
+    if (barracksCount >= wantedBarracks && barracksCount > 0 && airfieldCount < GetRules().aiAirfields &&
+        minerals >= StatsOf(UnitKind::Airfield).cost)
+        build(UnitKind::Airfield);
+
     if (workerCount < GetRules().aiWorkers && base->queue.empty() && minerals >= StatsOf(UnitKind::Worker).cost &&
         room >= StatsOf(UnitKind::Worker).supplyUsed)
     {
@@ -178,14 +196,45 @@ void UpdateAi(World& world, AiState& ai)
         room     -= StatsOf(UnitKind::Worker).supplyUsed;
     }
 
-    for (UnitHandle b : barracks)
+    auto trainFrom = [&](const std::vector<UnitHandle>& from, UnitKind kind) {
+        for (UnitHandle b : from)
+        {
+            if (!Resolve(world, b)->queue.empty() || minerals < StatsOf(kind).cost ||
+                room < StatsOf(kind).supplyUsed)
+                continue;
+            issue(Command::Train(b, kind));
+            minerals -= StatsOf(kind).cost;
+            room     -= StatsOf(kind).supplyUsed;
+        }
+    };
+    // 모함은 비싸서 그냥 두면 전투기·병사가 광물을 먼저 다 써 버린다. 보급고와 같은 방식으로
+    // 값을 모으는 동안 다른 생산을 멈춘다. 단 인구 여유가 없으면 아예 포기하고 평소대로 간다
+    // (여기서 붙잡고 있으면 인구가 찬 채로 아무것도 못 뽑는 교착이 생긴다).
+    const KindStats& carrierStats = StatsOf(UnitKind::Carrier);
+    if (carrierCount < GetRules().aiCarriers && !airfields.empty() && room >= carrierStats.supplyUsed &&
+        Resolve(world, airfields.front())->queue.empty())
     {
-        if (!Resolve(world, b)->queue.empty() || minerals < StatsOf(UnitKind::Soldier).cost ||
-            room < StatsOf(UnitKind::Soldier).supplyUsed)
-            continue;
-        issue(Command::Train(b, UnitKind::Soldier));
-        minerals -= StatsOf(UnitKind::Soldier).cost;
-        room     -= StatsOf(UnitKind::Soldier).supplyUsed;
+        if (minerals >= carrierStats.cost)
+        {
+            issue(Command::Train(airfields.front(), UnitKind::Carrier));
+            minerals -= carrierStats.cost;
+            room     -= carrierStats.supplyUsed;
+        }
+        else
+        {
+            minerals = 0; // 모으는 중
+        }
+    }
+
+    trainFrom(airfields, UnitKind::Fighter);
+    trainFrom(barracks, UnitKind::Soldier);
+
+    // 모함의 빈 격납고를 채운다 (TrainError가 한도를 막아 준다)
+    for (UnitHandle c : carriers)
+    {
+        if (TrainError(world, c, UnitKind::Drone) != nullptr) continue;
+        issue(Command::Train(c, UnitKind::Drone));
+        minerals -= StatsOf(UnitKind::Drone).cost;
     }
 
     if (enemyBase == nullptr) return;
@@ -196,7 +245,7 @@ void UpdateAi(World& world, AiState& ai)
         if (!u.alive || IsStructure(u.kind) || u.team == ai.team || u.team == TEAM_NEUTRAL) continue;
         if (!CanSee(world, ai.team, u)) continue;
         if (LengthSq(Vec2Sub(XY(u.position), XY(base->position))) > AI_DEFEND_DIST * AI_DEFEND_DIST) continue;
-        if (!idleSoldiers.empty()) issue(Command::AttackMove(idleSoldiers, u.position));
+        if (!idleArmy.empty()) issue(Command::AttackMove(idleArmy, u.position));
         return;
     }
 
@@ -205,16 +254,16 @@ void UpdateAi(World& world, AiState& ai)
     const bool starved = mineDist < 0.0f && world.minerals[ai.team] < StatsOf(UnitKind::Soldier).cost;
     if (starved)
     {
-        std::vector<UnitHandle> everyone = idleSoldiers;
+        std::vector<UnitHandle> everyone = idleArmy;
         everyone.insert(everyone.end(), idleWorkers.begin(), idleWorkers.end());
         if (everyone.empty()) return;
         // 일꾼은 자동 공격이 없으므로 본진이 보이면 직접 공격시킨다
         if (CanSee(world, ai.team, *enemyBase)) issue(Command::Attack(everyone, enemyBaseHandle));
         else issue(Command::AttackMove(everyone, enemyBase->position));
     }
-    else if (world.tick >= static_cast<std::uint64_t>(GetRules().aiFirstWaveSec) * 20 && static_cast<int>(idleSoldiers.size()) >= ai.waveSize)
+    else if (world.tick >= static_cast<std::uint64_t>(GetRules().aiFirstWaveSec) * 20 && static_cast<int>(idleArmy.size()) >= ai.waveSize)
     {
-        issue(Command::AttackMove(idleSoldiers, enemyBase->position));
+        issue(Command::AttackMove(idleArmy, enemyBase->position));
         ai.waveSize = std::min(30, ai.waveSize + 3 + static_cast<int>(Next(ai.rng) % 3));
     }
 }

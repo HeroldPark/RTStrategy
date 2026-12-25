@@ -17,7 +17,8 @@ struct Selection;
 enum class UiAction
 {
     // 선택 유닛/건물 명령
-    TrainWorker, TrainSoldier, BuildBarracks, BuildDepot, AttackMove, Stop, Hold, Patrol,
+    TrainWorker, TrainSoldier, TrainFighter, TrainCarrier, TrainDrone,
+    BuildBarracks, BuildAirfield, BuildDepot, AttackMove, Stop, Hold, Patrol,
     // 메뉴
     PlayVsAi, Sandbox, WatchAi, LoadGame, WatchReplay, Quit, Resume, SaveGame, Restart, MainMenu,
     // 화면 전역

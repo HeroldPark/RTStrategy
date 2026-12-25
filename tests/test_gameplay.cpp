@@ -310,6 +310,207 @@ TEST(Terrain_CliffBlocksPathButRampDoesNot)
     }
 }
 
+// ---------------------------------------------------------------------------
+// 공중 유닛 (전투기)
+// ---------------------------------------------------------------------------
+TEST(Air_FighterFliesAtFixedHeightAboveTerrain)
+{
+    World world;
+    world.map = DrawHeight({ "aaaacccc", "aaaacccc", "aaaacccc" }); // 오른쪽 절반이 두 단 높다
+    const UnitHandle h = SpawnUnit(world, At(world.map, 0, 1), UnitKind::Fighter);
+
+    // 생성 직후부터 지형 위 FLIGHT_HEIGHT에 떠 있어야 한다
+    const Unit* u = Resolve(world, h);
+    CHECK_NEAR(u->position.z, world.map.HeightAt(XY(u->position)) + FLIGHT_HEIGHT, 1e-3);
+    const float startZ = u->position.z;
+
+    EnqueueCommand(world, Command::Move({ h }, At(world.map, 7, 1)));
+    RunTicks(world, 20 * 12);
+
+    u = Resolve(world, h);
+    CHECK(Dist(u->position, At(world.map, 7, 1)) <= WAYPOINT_RADIUS + 1.0f);
+    CHECK(u->position.z > startZ); // 지형을 따라 같이 올라간다
+    CHECK_NEAR(u->position.z, world.map.HeightAt(XY(u->position)) + FLIGHT_HEIGHT, 1e-3);
+}
+
+TEST(Air_FighterCrossesCliffsAndWalls)
+{
+    // 지상 유닛을 막는 지형 두 가지. 전투기는 둘 다 그냥 지나가야 한다.
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        World world;
+        if (pass == 0)
+        {
+            const char* high = "aaaaaadddddd"; // 고도차 3 = 절벽
+            world.map = DrawHeight({ high, high, high, high, high });
+        }
+        else
+        {
+            world.map = Draw({ "............", "............", "......#.....", "......#.....", "......#....." });
+        }
+
+        const UnitHandle h = SpawnUnit(world, At(world.map, 1, 2), UnitKind::Fighter);
+        EnqueueCommand(world, Command::Move({ h }, At(world.map, 10, 2)));
+        RunTicks(world, 20 * 25);
+
+        const Unit* u = Resolve(world, h);
+        CHECK(Dist(u->position, At(world.map, 10, 2)) <= WAYPOINT_RADIUS + 1.0f);
+        CHECK(u->path.empty() && !u->needsPath); // 경로탐색을 아예 쓰지 않는다
+    }
+}
+
+TEST(Air_FliersStayInsideTheMap)
+{
+    // 나는 유닛은 벽에 막히지 않는다. 맵 경계도 벽이 아니므로 따로 가두지 않으면 밖으로 나간다.
+    World world = Field(20, 15);
+    for (UnitKind kind : { UnitKind::Fighter, UnitKind::Carrier })
+    {
+        const UnitHandle h = SpawnUnit(world, At(world.map, 10, 7), kind);
+        const Vector2    lo = world.map.Min(), hi = world.map.Max();
+        // 맵 바깥 멀리로 이동 명령
+        EnqueueCommand(world, Command::Move({ h }, Vector2{ hi.x + 2000.0f, hi.y + 2000.0f }));
+        RunTicks(world, 20 * 40);
+
+        const Unit* u = Resolve(world, h);
+        CHECK(u->position.x >= lo.x && u->position.x <= hi.x);
+        CHECK(u->position.y >= lo.y && u->position.y <= hi.y);
+        const TileCoord t = world.map.TileAt(XY(u->position));
+        CHECK(world.map.InBounds(t.x, t.y));
+        RemoveUnit(world, h);
+    }
+}
+
+TEST(Air_GroundUnitShootsFighterOverhead)
+{
+    // 사거리를 높이까지 포함해 재면 비행 고도(110) 때문에 병사(사거리 60)가 영영 못 맞힌다.
+    // 지상 평면에서만 재기 때문에 바로 위의 전투기를 쏠 수 있어야 한다.
+    World            world;
+    const UnitHandle soldier = SpawnUnit(world, Vector2{ 0.0f, 0.0f }, UnitKind::Soldier, TEAM_PLAYER);
+    const UnitHandle fighter = SpawnUnit(world, Vector2{ 30.0f, 0.0f }, UnitKind::Fighter, TEAM_ENEMY);
+    EnqueueCommand(world, Command::Hold({ soldier })); // 쫓아가지 않고 사거리 안의 적만 친다
+
+    CHECK(Resolve(world, fighter)->position.z >= FLIGHT_HEIGHT - 1e-3);
+    RunTicks(world, 60);
+    CHECK(Resolve(world, fighter)->hp < StatsOf(UnitKind::Fighter).maxHp);
+    CHECK(Resolve(world, soldier)->hp < StatsOf(UnitKind::Soldier).maxHp); // 전투기도 지상을 친다
+}
+
+TEST(Air_GroundAndAirDoNotPushEachOther)
+{
+    // 같은 지상 좌표에 겹쳐 두어도 층이 다르면 서로 밀어내지 않는다
+    World world;
+    SpawnUnit(world, Vector2{ 0.0f, 0.0f }, UnitKind::Soldier, TEAM_PLAYER);
+    SpawnUnit(world, Vector2{ 0.0f, 0.0f }, UnitKind::Fighter, TEAM_PLAYER);
+    RunTicks(world, 40);
+    CHECK_NEAR(world.units[0].position.x, 0.0f, 1e-3);
+    CHECK_NEAR(world.units[0].position.y, 0.0f, 1e-3);
+    CHECK_NEAR(world.units[1].position.x, 0.0f, 1e-3);
+    CHECK_NEAR(world.units[1].position.y, 0.0f, 1e-3);
+}
+
+TEST(Air_OnlyAirfieldTrainsFighters)
+{
+    World            world    = Field(30, 20);
+    const UnitHandle barracks = SpawnStructure(world, UnitKind::Barracks, TEAM_PLAYER, 4, 4);
+    const UnitHandle airfield = SpawnStructure(world, UnitKind::Airfield, TEAM_PLAYER, 12, 4);
+    SpawnStructure(world, UnitKind::Base, TEAM_PLAYER, 20, 4); // 인구 한도
+    world.minerals[TEAM_PLAYER] = 1000;
+
+    CHECK(TrainError(world, barracks, UnitKind::Fighter) != nullptr);
+    CHECK(TrainError(world, airfield, UnitKind::Soldier) != nullptr);
+    CHECK(TrainError(world, airfield, UnitKind::Fighter) == nullptr);
+
+    EnqueueCommand(world, Command::Train(airfield, UnitKind::Fighter));
+    RunTicks(world, StatsOf(UnitKind::Fighter).buildTicks + 2);
+    CHECK(CountKind(world, UnitKind::Fighter, TEAM_PLAYER) == 1);
+
+    // 공항에서 나온 전투기도 바로 하늘에 떠 있다
+    for (const Unit& u : world.units)
+        if (u.alive && u.kind == UnitKind::Fighter)
+            CHECK_NEAR(u.position.z, world.map.HeightAt(XY(u.position)) + FLIGHT_HEIGHT, 1e-3);
+}
+
+// ---------------------------------------------------------------------------
+// 드론 항공모함
+// ---------------------------------------------------------------------------
+TEST(Carrier_StartsLoadedWithFiveDrones)
+{
+    World            world = Field(30, 20);
+    const UnitHandle c     = SpawnUnit(world, At(world.map, 10, 10), UnitKind::Carrier);
+    CHECK(Resolve(world, c)->drones == CARRIER_DRONES_START);
+    CHECK(DroneTotal(world, c) == CARRIER_DRONES_START);
+
+    // 적이 없으면 한 기도 나오지 않는다
+    RunTicks(world, 40);
+    CHECK(CountKind(world, UnitKind::Drone, TEAM_PLAYER) == 0);
+    CHECK(Resolve(world, c)->drones == CARRIER_DRONES_START);
+}
+
+TEST(Carrier_LaunchesDronesAtEnemyThenRecoversThem)
+{
+    World            world  = Field(40, 30);
+    const UnitHandle c      = SpawnUnit(world, At(world.map, 10, 10), UnitKind::Carrier, TEAM_PLAYER);
+    const UnitHandle target = SpawnUnit(world, At(world.map, 13, 10), UnitKind::Soldier, TEAM_ENEMY);
+
+    RunTicks(world, 20);
+    CHECK(CountKind(world, UnitKind::Drone, TEAM_PLAYER) == CARRIER_DRONES_START); // 전부 출격
+    CHECK(Resolve(world, c)->drones == 0);                                         // 격납고는 비었다
+    CHECK(DroneTotal(world, c) == CARRIER_DRONES_START);                           // 합계는 그대로
+    CHECK(Resolve(world, target)->hp < StatsOf(UnitKind::Soldier).maxHp);          // 드론이 때린다
+
+    // 적이 사라지면 모함으로 돌아와 다시 실린다
+    RemoveUnit(world, target);
+    RunTicks(world, 20 * 15);
+    CHECK(CountKind(world, UnitKind::Drone, TEAM_PLAYER) == 0);
+    CHECK(Resolve(world, c)->drones == CARRIER_DRONES_START);
+}
+
+TEST(Carrier_DronesVanishWithTheirCarrier)
+{
+    World            world = Field(40, 30);
+    const UnitHandle c     = SpawnUnit(world, At(world.map, 10, 10), UnitKind::Carrier, TEAM_PLAYER);
+    SpawnUnit(world, At(world.map, 13, 10), UnitKind::Soldier, TEAM_ENEMY);
+    RunTicks(world, 20);
+    CHECK(CountKind(world, UnitKind::Drone, TEAM_PLAYER) > 0);
+
+    RemoveUnit(world, c);
+    SimulateTick(world, FIXED_DT);
+    CHECK(CountKind(world, UnitKind::Drone, TEAM_PLAYER) == 0); // 모함을 잃으면 함께 사라진다
+}
+
+TEST(Carrier_BaysFillByProductionAndCapAtTen)
+{
+    World            world = Field(30, 20);
+    SpawnStructure(world, UnitKind::Base, TEAM_PLAYER, 20, 4); // 인구
+    const UnitHandle c     = SpawnUnit(world, At(world.map, 10, 10), UnitKind::Carrier, TEAM_PLAYER);
+    world.minerals[TEAM_PLAYER] = 10000;
+
+    // 기본 5기 + 생산으로 5기 더 = 10기
+    for (int n = CARRIER_DRONES_START; n < CARRIER_DRONES_MAX; ++n)
+    {
+        CHECK(TrainError(world, c, UnitKind::Drone) == nullptr);
+        EnqueueCommand(world, Command::Train(c, UnitKind::Drone));
+        RunTicks(world, StatsOf(UnitKind::Drone).buildTicks + 2);
+        CHECK(Resolve(world, c)->drones == n + 1);
+    }
+    CHECK(DroneTotal(world, c) == CARRIER_DRONES_MAX);
+    CHECK(TrainError(world, c, UnitKind::Drone) != nullptr); // 격납고가 가득 찼다
+    CHECK(CountKind(world, UnitKind::Drone, TEAM_PLAYER) == 0); // 생산한 드론은 밖으로 나오지 않는다
+}
+
+TEST(Carrier_HasNoWeaponOfItsOwn)
+{
+    World            world  = Field(40, 30);
+    const UnitHandle c      = SpawnUnit(world, At(world.map, 10, 10), UnitKind::Carrier, TEAM_PLAYER);
+    const UnitHandle target = SpawnUnit(world, At(world.map, 13, 10), UnitKind::Soldier, TEAM_ENEMY);
+    Resolve(world, c)->drones = 0; // 격납고를 비워 두면 때릴 수단이 없다
+    EnqueueCommand(world, Command::Attack({ c }, target));
+
+    RunTicks(world, 60);
+    CHECK(CountKind(world, UnitKind::Drone, TEAM_PLAYER) == 0);
+    CHECK(Resolve(world, target)->hp == StatsOf(UnitKind::Soldier).maxHp);
+}
+
 TEST(Combat_NoAttackOutOfRangeWhenHolding)
 {
     World world = MakeWorld({ { 0.0f, 0.0f } });
@@ -562,6 +763,58 @@ TEST(Map_DefaultIsConnected)
         for (int team = 1; team <= 2; ++team)
             CHECK(FindPath(world.map, bases[team], below, UNIT_RADIUS).reached);
     }
+}
+
+TEST(Ai_FieldsADroneCarrier)
+{
+    // 모함을 띄우고 격납고를 채우는 데까지 간다 (공군 전체가 실제로 돌아가는지 확인)
+    World   world = CreateMatch(DefaultMap());
+    AiState ai(TEAM_ENEMY, 99u);
+    const std::uint64_t limit = 20 * 60 * 30; // 30분
+    bool    carrier = false, launched = false;
+    while (world.tick < limit && !launched)
+    {
+        UpdateAi(world, ai);
+        SimulateTick(world, FIXED_DT);
+        for (const Unit& u : world.units)
+        {
+            if (!u.alive || u.team != TEAM_ENEMY) continue;
+            if (u.kind == UnitKind::Carrier)
+            {
+                carrier = true;
+                CHECK(DroneTotal(world, u) <= CARRIER_DRONES_MAX); // 한도를 넘겨 뽑지 않는다
+            }
+            if (u.kind == UnitKind::Drone) launched = true;
+        }
+    }
+    CHECK(carrier);
+    CHECK(launched); // 적과 만나면 드론을 실제로 내보낸다
+}
+
+TEST(Ai_BuildsAirfieldAndFliesFighters)
+{
+    // AI가 공군을 실제로 쓰는지. 쓰지 않으면 공중전 기능이 한쪽만 가진 것이 된다.
+    World   world = CreateMatch(DefaultMap());
+    AiState ai(TEAM_ENEMY, 99u);
+    const std::uint64_t limit = 20 * 60 * 20; // 20분
+    bool    airfield = false, fighter = false;
+    while (world.tick < limit && !fighter)
+    {
+        UpdateAi(world, ai);
+        SimulateTick(world, FIXED_DT);
+        for (const Unit& u : world.units)
+        {
+            if (!u.alive || u.team != TEAM_ENEMY) continue;
+            if (u.kind == UnitKind::Airfield && u.complete) airfield = true;
+            if (u.kind == UnitKind::Fighter)
+            {
+                fighter = true;
+                CHECK_NEAR(u.position.z, world.map.HeightAt(XY(u.position)) + FLIGHT_HEIGHT, 1e-3);
+            }
+        }
+    }
+    CHECK(airfield);
+    CHECK(fighter);
 }
 
 TEST(Ai_VersusAiFinishesWithSameWinner)

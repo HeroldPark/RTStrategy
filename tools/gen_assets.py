@@ -39,8 +39,54 @@ def unit(kind, team, direction, frame):
     a = direction * math.pi / 4
     cx = cy = size / 2
     step = {0: 0, 1: 4, 2: -4, 3: 1}[frame]
-    r = 14 if kind == "soldier" else 11
+    r = {"soldier": 14, "fighter": 16, "drone": 13, "carrier": 20}.get(kind, 11)
     color = TEAMS[team]
+
+    if kind == "drone":  # 드론: 작은 사발 몸체 + 네 팔 끝의 로터
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                circle(d, a, cx, cy, sx * r * 0.62, sz * r * 0.62, r * 0.4, shade(color, 0.55),
+                       outline=(150, 156, 170, 255))
+                d.line(rotated([(0, 0), (sx * r * 0.62, sz * r * 0.62)], a, cx, cy), fill=(90, 96, 110, 255),
+                       width=2 * SS)
+        circle(d, a, cx, cy, 0, 0, r * 0.46, shade(color, 1.1))
+        circle(d, a, cx, cy, r * 0.3, 0, r * 0.16, (255, 196, 120, 255))  # 앞쪽 센서
+        return img.resize((size, size), Image.LANCZOS)
+
+    if kind == "carrier":  # 드론 항공모함: 타원형 선체 + 타원 비행 갑판 + 함교 + 엔진
+        def oval(sx, sy, ax, ay, steps=28):
+            return [(sx + math.cos(k * 2 * math.pi / steps) * ax, sy + math.sin(k * 2 * math.pi / steps) * ay)
+                    for k in range(steps)]
+
+        for side in (-1, 1):  # 엔진 불꽃 (선체 뒤에 깔린다)
+            d.polygon(rotated([(-r * 1.05, side * r * 0.46), (-r * 1.45 - (4 if frame == 3 else 0), side * r * 0.3),
+                               (-r * 1.05, side * r * 0.14)], a, cx, cy), fill=(255, 190, 110, 255))
+        d.polygon(rotated(oval(0, 0, r * 1.15, r * 0.66), a, cx, cy), fill=shade(color, 0.8), outline=INK, width=SS)
+        d.polygon(rotated(oval(r * 0.04, 0, r * 0.82, r * 0.44), a, cx, cy), fill=(212, 208, 196, 255),
+                  outline=(150, 150, 142, 255))
+        for k in range(-2, 3):  # 갑판 중심선
+            d.line(rotated([(k * r * 0.3, -r * 0.09), (k * r * 0.3, r * 0.09)], a, cx, cy),
+                   fill=(130, 132, 128, 255), width=2 * SS)
+        d.polygon(rotated(oval(-r * 0.42, r * 0.34, r * 0.3, r * 0.2, 16), a, cx, cy), fill=shade(color, 1.15),
+                  outline=INK, width=SS)
+        circle(d, a, cx, cy, -r * 0.42, r * 0.34, r * 0.11, (150, 230, 240, 255), outline=None)
+        return img.resize((size, size), Image.LANCZOS)
+
+    if kind == "fighter":  # 요격기: 뒤로 젖힌 삼각 날개 + 조종석 + 엔진 불꽃 (다리/머리가 없다)
+        wing = [(-r * 0.9, -r * 1.25), (r * 0.1, -r * 0.18), (r * 0.1, r * 0.18), (-r * 0.9, r * 1.25),
+                (-r * 1.15, 0)]
+        d.polygon(rotated(wing, a, cx, cy), fill=shade(color, 0.8), outline=INK, width=SS)
+        body = [(r * 1.25, 0), (r * 0.25, -r * 0.34), (-r * 1.1, -r * 0.26),
+                (-r * 1.1, r * 0.26), (r * 0.25, r * 0.34)]
+        d.polygon(rotated(body, a, cx, cy), fill=shade(color, 1.05), outline=INK, width=SS)
+        for side in (-1, 1):  # 날개 끝 미사일
+            d.line(rotated([(-r * 0.75, side * r * 0.95), (r * 0.15, side * r * 0.95)], a, cx, cy),
+                   fill=(205, 210, 220, 255), width=2 * SS)
+        circle(d, a, cx, cy, r * 0.35, 0, r * 0.26, (150, 230, 240, 255))  # 조종석
+        flame = r * (1.5 if frame == 3 else 1.25)
+        d.polygon(rotated([(-r * 1.1, -r * 0.18), (-flame, 0), (-r * 1.1, r * 0.18)], a, cx, cy),
+                  fill=(255, 190, 110, 255))
+        return img.resize((size, size), Image.LANCZOS)
 
     for side in (-1, 1):  # 발
         circle(d, a, cx, cy, step * side, side * r * 0.55, r * 0.3, shade(color, 0.45))
@@ -98,11 +144,16 @@ def unit(kind, team, direction, frame):
     return img.resize((size, size), Image.LANCZOS)
 
 
+# render.cpp의 SpriteKindIndex와 순서가 같아야 한다
+UNIT_SPRITES = ("worker", "soldier", "fighter", "drone", "carrier")
+
+
 def units_sheet():
-    sheet = Image.new("RGBA", (48 * 8, 48 * 16), (0, 0, 0, 0))
+    rows = 2 * len(UNIT_SPRITES) * 4
+    sheet = Image.new("RGBA", (48 * 8, 48 * rows), (0, 0, 0, 0))
     row = 0
     for team in range(2):
-        for kind in ("worker", "soldier"):
+        for kind in UNIT_SPRITES:
             for frame in range(4):
                 for direction in range(8):
                     sheet.paste(unit(kind, team, direction, frame), (direction * 48, row * 48))
@@ -132,6 +183,14 @@ def building(kind, team):
             d.line([20 * SS, y * SS, 108 * SS, y * SS], fill=shade(color, 0.9), width=5 * SS)
         d.line([40 * SS, 40 * SS, 88 * SS, 88 * SS], fill=(235, 238, 244, 255), width=7 * SS)
         d.line([88 * SS, 40 * SS, 40 * SS, 88 * SS], fill=(235, 238, 244, 255), width=7 * SS)
+    elif kind == "airfield":  # 공항: 활주 갑판 + 중심선 + 관제탑
+        box(10, 26, 118, 102, shade(color, 0.7), 10)
+        for x in range(22, 112, 22):
+            d.line([x * SS, 64 * SS, (x + 12) * SS, 64 * SS], fill=(236, 232, 220, 255), width=5 * SS)
+        box(16, 78, 48, 110, shade(color, 1.1))
+        d.ellipse([24 * SS, 86 * SS, 40 * SS, 102 * SS], fill=(150, 230, 240, 255), outline=INK, width=2 * SS)
+        d.polygon([(104 * SS, 40 * SS), (84 * SS, 52 * SS), (104 * SS, 52 * SS), (84 * SS, 64 * SS)],
+                  fill=(245, 247, 250, 255))
     else:  # depot: 상자 네 개
         for x, y in ((14, 14), (68, 14), (14, 68), (68, 68)):
             box(x, y, x + 46, y + 46, shade(color, 0.8))
@@ -139,10 +198,14 @@ def building(kind, team):
     return img.resize((size, size), Image.LANCZOS)
 
 
+# render.cpp의 StructureSprite 열 순서와 같아야 한다
+BUILDING_SPRITES = ("base", "barracks", "airfield", "depot")
+
+
 def buildings_sheet():
-    sheet = Image.new("RGBA", (128 * 3, 128 * 2), (0, 0, 0, 0))
+    sheet = Image.new("RGBA", (128 * len(BUILDING_SPRITES), 128 * 2), (0, 0, 0, 0))
     for team in range(2):
-        for i, kind in enumerate(("base", "barracks", "depot")):
+        for i, kind in enumerate(BUILDING_SPRITES):
             sheet.paste(building(kind, team), (i * 128, team * 128))
     sheet.save(ROOT / "sprites" / "buildings.png")
 

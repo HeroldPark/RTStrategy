@@ -36,6 +36,7 @@ constexpr RuleField kRuleFields[] = {
     { "mine_amount", &Rules::mineAmount, 1, 1000000 },       { "carry_amount", &Rules::carryAmount, 1, 1000 },
     { "gather_ticks", &Rules::gatherTicks, 1, 10000 },       { "max_supply", &Rules::maxSupply, 1, 1000 },
     { "ai_workers", &Rules::aiWorkers, 1, 100 },             { "ai_barracks", &Rules::aiBarracks, 0, 10 },
+    { "ai_airfields", &Rules::aiAirfields, 0, 10 }, { "ai_carriers", &Rules::aiCarriers, 0, 10 },
     { "ai_first_wave_sec", &Rules::aiFirstWaveSec, 0, 3600 }, { "ai_wave_size", &Rules::aiWaveSize, 1, 200 },
 };
 

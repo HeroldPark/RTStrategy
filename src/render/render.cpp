@@ -78,7 +78,9 @@ Color TeamColor(int team)
 
 const char* DisplayName(UnitKind kind, Language lang)
 {
-    static const char* names[] = { "일꾼", "병사", "본진", "병영", "보급고", "광산" };
+    // UnitKind 순서와 같아야 한다
+    static const char* names[] = { "일꾼",   "병사", "전투기", "드론",   "항공모함",
+                                   "본진", "병영", "공항",   "보급고", "광산" };
     return Tr(lang, names[static_cast<int>(kind)]);
 }
 
@@ -87,11 +89,22 @@ void Sprite(Texture2D sheet, Rectangle source, Rectangle dest, Color tint = WHIT
     DrawTexturePro(sheet, source, dest, Vector2{ 0.0f, 0.0f }, 0.0f, tint);
 }
 
-// units.png: 가로 8방향, 세로 (팀 2) x (일꾼, 병사) x (정지, 걷기1, 걷기2, 공격).
+// units.png: 가로 8방향, 세로 (팀 2) x (일꾼, 병사, 전투기) x (정지, 걷기1, 걷기2, 공격).
 // 월드는 3D 모델로 그리므로 이 스프라이트는 선택 패널의 초상에만 쓴다.
+// tools/gen_assets.py의 units_sheet()와 순서가 같아야 한다.
+int SpriteKindIndex(UnitKind kind)
+{
+    if (kind == UnitKind::Soldier) return 1;
+    if (kind == UnitKind::Fighter) return 2;
+    if (kind == UnitKind::Drone) return 3;
+    if (kind == UnitKind::Carrier) return 4;
+    return 0;
+}
+constexpr int kSpriteKinds = 5;
+
 void UnitSprite(const Unit& u, int facing, int frame, Vector2 center, float scale, Color tint = WHITE)
 {
-    const int row = (u.team == TEAM_ENEMY ? 8 : 0) + (u.kind == UnitKind::Soldier ? 4 : 0) + frame;
+    const int row = (u.team == TEAM_ENEMY ? kSpriteKinds * 4 : 0) + SpriteKindIndex(u.kind) * 4 + frame;
     const float size = 48.0f * scale;
     Sprite(g_units, Rectangle{ facing * 48.0f, row * 48.0f, 48.0f, 48.0f },
            Rectangle{ center.x - size * 0.5f, center.y - size * 0.5f, size, size }, tint);
@@ -104,7 +117,11 @@ void StructureSprite(const Unit& u, Rectangle dest, Color tint)
         Sprite(g_mine, Rectangle{ 0.0f, 0.0f, 80.0f, 80.0f }, dest, tint);
         return;
     }
-    const int column = static_cast<int>(u.kind) - static_cast<int>(UnitKind::Base);
+    // buildings.png 열 순서: 본진, 병영, 공항, 보급고 (gen_assets.py와 같아야 한다)
+    const int column = u.kind == UnitKind::Base     ? 0
+                     : u.kind == UnitKind::Barracks ? 1
+                     : u.kind == UnitKind::Airfield ? 2
+                                                    : 3;
     Sprite(g_buildings, Rectangle{ column * 128.0f, (u.team == TEAM_ENEMY ? 128.0f : 0.0f), 128.0f, 128.0f },
            dest, tint);
 }
@@ -935,13 +952,17 @@ void UnloadTerrain()
 // ---------------------------------------------------------------------------
 // 유닛 모델 (이 프로젝트 고유의 디자인)
 //  "운반기": 궤도 위에 집게를 단 작업 기계.  "강습 보병": 각진 장갑과 단순한 총열.
+//  "요격기": 뒤로 젖힌 삼각 날개의 작은 제트기.
 //  종류 x 팀마다 한 번만 만들어 두고 DrawModelEx로 그린다 -> 한 기당 드로우콜 한 번.
-//  모델의 정면은 로컬 +X, 발바닥은 y = 0이다.
+//  모델의 정면은 로컬 +X, 발바닥은 y = 0이다 (전투기는 기체 아랫면이 y = 0).
 // ---------------------------------------------------------------------------
-Model g_unitModel[2][2]{}; // [0] 운반기 / [1] 강습 보병, [팀] 0 = 파랑, 1 = 빨강
+// [0] 운반기 / [1] 강습 보병 / [2] 요격기 / [3] 드론 / [4] 드론 항공모함, [팀] 0 = 파랑, 1 = 빨강
+constexpr int kUnitModelKinds = kSpriteKinds;
+Model g_unitModel[kUnitModelKinds][2]{};
 bool  g_unitModelsLoaded = false;
 
-int ModelKindIndex(UnitKind kind) { return kind == UnitKind::Worker ? 0 : 1; }
+// 3D 모델과 초상 스프라이트는 같은 순서를 쓴다 (한 곳만 고치면 되도록)
+int ModelKindIndex(UnitKind kind) { return SpriteKindIndex(kind); }
 int ModelTeamIndex(int team) { return team == TEAM_ENEMY ? 1 : 0; }
 
 void BuildWorkerModel(MeshBuilder& b, Color team)
@@ -984,20 +1005,179 @@ void BuildSoldierModel(MeshBuilder& b, Color team)
     AddBox(b, { r * 0.05f, r * 0.92f, -r * 0.42f }, { r * 0.3f, r * 0.34f, r * 0.24f }, metalDark);
 }
 
+// 수평으로 누운 삼각판 (날개). 모서리 세 점은 raylib 좌표의 (x, z) 평면,
+// y = baseY가 판의 가운데 높이다. 유닛은 뒷면 컬링이 켜져 있으므로 위/아래 면과 옆면을 모두 만든다.
+void AddWing(MeshBuilder& b, Vector2 p0, Vector2 p1, Vector2 p2, float baseY, float thickness, Color color)
+{
+    const float up = baseY + thickness * 0.5f, down = baseY - thickness * 0.5f;
+    const Vector3 t0{ p0.x, up, p0.y }, t1{ p1.x, up, p1.y }, t2{ p2.x, up, p2.y };
+    const Vector3 b0{ p0.x, down, p0.y }, b1{ p1.x, down, p1.y }, b2{ p2.x, down, p2.y };
+
+    const Color lit = Shade(color, FaceLight(Vector3{ 0.0f, 0.0f, 1.0f }));
+    const Color dim = Shade(color, FaceLight(Vector3{ 0.0f, 0.0f, -1.0f }));
+    b.Tri(t0, t1, t2, Vector3{ 0.0f, 1.0f, 0.0f }, lit);
+    b.Tri(b2, b1, b0, Vector3{ 0.0f, -1.0f, 0.0f }, dim);
+
+    // 옆면 셋 (두께가 보이는 가장자리)
+    const Vector3 tops[3] = { t0, t1, t2 };
+    const Vector3 bots[3] = { b0, b1, b2 };
+    for (int i = 0; i < 3; ++i)
+    {
+        const int     j = (i + 1) % 3;
+        const Vector2 edge{ tops[j].z - tops[i].z, -(tops[j].x - tops[i].x) }; // 바깥을 향하는 수평 법선
+        const float   len = std::sqrt(LengthSq(edge));
+        const Vector3 simNormal = len > 0.0001f ? Vector3{ edge.x / len, edge.y / len, 0.0f }
+                                                : Vector3{ 1.0f, 0.0f, 0.0f };
+        const Color   c = Shade(color, FaceLight(simNormal));
+        b.Quad(tops[i], bots[i], bots[j], tops[j], Rectangle{ 0.0f, 0.0f, 1.0f, 1.0f }, ToRay(simNormal), c, c, c, c);
+    }
+}
+
+// 요격기: 날씬한 동체 + 뒤로 젖힌 삼각 날개 + 꼬리날개 + 엔진 불꽃.
+// 하늘에서 내려다볼 때 실루엣만으로 지상 유닛과 구별되어야 하므로 날개를 크게 잡는다.
+// 정면은 로컬 +X (AddBox와 같은 규약), 날개는 -Z / +Z로 뻗는다.
+void BuildFighterModel(MeshBuilder& b, Color team)
+{
+    const float r = StatsOf(UnitKind::Fighter).radius;
+    const Color hull     = Shade(team, 0.92f);
+    const Color hullLit  = Shade(team, 1.22f);
+    const Color metal{ 82, 88, 100, 255 };
+    const Color canopy{ 150, 230, 240, 255 };
+    const Color flame{ 255, 180, 90, 255 };
+
+    AddBox(b, { -r * 0.05f, r * 0.30f, 0.0f }, { r * 1.9f, r * 0.32f, r * 0.38f }, hull);   // 동체
+    AddBox(b, { r * 1.05f, r * 0.30f, 0.0f }, { r * 0.7f, r * 0.18f, r * 0.2f }, metal);    // 기수
+    AddBox(b, { r * 0.32f, r * 0.49f, 0.0f }, { r * 0.52f, r * 0.18f, r * 0.24f }, canopy); // 조종석
+
+    // 주익: 앞전은 날카롭게 뒤로 젖히고 뒷전은 동체 끝에 맞춘다 (삼각익)
+    for (int side = -1; side <= 1; side += 2)
+    {
+        const float s = static_cast<float>(side);
+        AddWing(b, Vector2{ r * 0.55f, s * r * 0.18f }, Vector2{ -r * 0.70f, s * r * 1.95f },
+                Vector2{ -r * 1.00f, s * r * 0.18f }, r * 0.30f, r * 0.12f, hullLit);
+        AddBox(b, { -r * 0.35f, r * 0.30f, s * r * 1.05f }, { r * 1.0f, r * 0.16f, r * 0.14f }, metal); // 날개 끝 미사일
+    }
+    // 수평 꼬리날개 (작은 삼각판)
+    for (int side = -1; side <= 1; side += 2)
+    {
+        const float s = static_cast<float>(side);
+        AddWing(b, Vector2{ -r * 0.80f, s * r * 0.16f }, Vector2{ -r * 1.00f, s * r * 0.75f },
+                Vector2{ -r * 1.00f, s * r * 0.16f }, r * 0.30f, r * 0.10f, hullLit);
+    }
+    AddBox(b, { -r * 0.80f, r * 0.62f, 0.0f }, { r * 0.55f, r * 0.46f, r * 0.1f }, hullLit); // 수직 꼬리날개
+    AddBox(b, { -r * 1.08f, r * 0.30f, 0.0f }, { r * 0.26f, r * 0.24f, r * 0.26f }, flame);  // 엔진
+}
+
+// 드론: 모함에서 쏟아져 나오는 작은 사발형 기체. 네 팔 끝에 로터가 달렸다.
+void BuildDroneModel(MeshBuilder& b, Color team)
+{
+    const float r = StatsOf(UnitKind::Drone).radius;
+    const Color hull = Shade(team, 1.05f);
+    const Color metal{ 70, 76, 88, 255 };
+    const Color eye{ 255, 196, 120, 255 };
+
+    AddBox(b, { 0.0f, r * 0.5f, 0.0f }, { r * 1.1f, r * 0.5f, r * 0.9f }, hull);        // 몸체
+    AddBox(b, { r * 0.6f, r * 0.5f, 0.0f }, { r * 0.4f, r * 0.26f, r * 0.26f }, eye);   // 앞쪽 센서
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sz = -1; sz <= 1; sz += 2)
+        {
+            const float x = sx * r * 0.7f, z = sz * r * 0.7f;
+            AddBox(b, { x, r * 0.5f, z }, { r * 0.5f, r * 0.12f, r * 0.5f }, metal);    // 팔
+            AddBox(b, { x, r * 0.72f, z }, { r * 0.8f, r * 0.08f, r * 0.8f }, metal);   // 로터
+        }
+}
+
+// 세 점/네 점의 기하 법선으로 음영을 넣어 면을 더한다 (raylib 좌표).
+// 상자가 아닌 곡면(타원 선체 등)은 면마다 법선이 달라 AddBox처럼 미리 줄 수 없다.
+void AddLitTri(MeshBuilder& b, Vector3 a, Vector3 c, Vector3 d, Color color)
+{
+    const Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(c, a), Vector3Subtract(d, a)));
+    b.Tri(a, c, d, n, Shade(color, FaceLight(FromRay(n))));
+}
+
+void AddLitQuad(MeshBuilder& b, Vector3 a, Vector3 c, Vector3 d, Vector3 e, Color color)
+{
+    const Vector3 n = Vector3Normalize(Vector3CrossProduct(Vector3Subtract(c, a), Vector3Subtract(e, a)));
+    const Color   lit = Shade(color, FaceLight(FromRay(n)));
+    b.Quad(a, c, d, e, Rectangle{ 0.0f, 0.0f, 1.0f, 1.0f }, n, lit, lit, lit, lit);
+}
+
+// 수평으로 누운 타원 슬래브. 가운데를 dome만큼 부풀려 렌즈처럼 만든다.
+// center/반지름은 AddBox와 같은 raylib 좌표: x = 앞뒤(+X가 정면), y = 위, z = 좌우.
+void AddEllipseSlab(MeshBuilder& b, Vector3 center, float ax, float az, float thickness, float dome, int sides,
+                    Color color)
+{
+    const float up = center.y + thickness * 0.5f, down = center.y - thickness * 0.5f;
+    auto rim = [&](int i, float y) {
+        const float t = (static_cast<float>(i % sides) / sides) * 2.0f * PI;
+        return Vector3{ center.x + std::cos(t) * ax, y, center.z + std::sin(t) * az };
+    };
+    const Vector3 topHub{ center.x, up + dome, center.z };
+    const Vector3 botHub{ center.x, down - dome * 0.35f, center.z };
+    for (int i = 0; i < sides; ++i)
+    {
+        const Vector3 t0 = rim(i, up), t1 = rim(i + 1, up);
+        const Vector3 b0 = rim(i, down), b1 = rim(i + 1, down);
+        AddLitTri(b, topHub, t1, t0, color);  // 윗면
+        AddLitTri(b, botHub, b0, b1, color);  // 아랫면
+        AddLitQuad(b, t0, b0, b1, t1, color); // 테두리(두께)
+    }
+}
+
+// 드론 항공모함: 타원형 렌즈 선체 + 그 위의 타원 비행 갑판 + 함교 + 뒤쪽 엔진.
+// 충돌 반경(rules.json 상한)보다 선체를 크게 그린다 — 화면에서 "모함"으로 읽혀야 한다.
+void BuildCarrierModel(MeshBuilder& b, Color team)
+{
+    const float r = StatsOf(UnitKind::Carrier).radius;
+    const Color hull    = Shade(team, 0.85f);
+    const Color hullLit = Shade(team, 1.12f);
+    const Color deck{ 212, 208, 196, 255 };
+    const Color metal{ 76, 82, 94, 255 };
+    const Color bay{ 36, 40, 50, 255 };
+    const Color glow{ 150, 230, 240, 255 };
+    const Color flame{ 255, 180, 90, 255 };
+
+    // 선체: 앞뒤로 길쭉한 타원 렌즈 (위에서 내려다보는 게임이라 가로세로 비를 넉넉히 준다)
+    AddEllipseSlab(b, { 0.0f, r * 0.42f, 0.0f }, r * 2.1f, r * 1.0f, r * 0.44f, r * 0.26f, 24, hull);
+    // 비행 갑판: 선체 위에 얹은 한 겹 작은 타원
+    AddEllipseSlab(b, { r * 0.05f, r * 0.74f, 0.0f }, r * 1.55f, r * 0.68f, r * 0.1f, r * 0.05f, 24, deck);
+    // 갑판 중심선
+    AddBox(b, { r * 0.05f, r * 0.81f, 0.0f }, { r * 2.1f, r * 0.04f, r * 0.1f }, Shade(deck, 0.82f));
+
+    // 갑판에 난 격납구 둘 (위에서 보이는 자리에 둔다)
+    for (int side = -1; side <= 1; side += 2)
+        AddEllipseSlab(b, { -r * 0.45f, r * 0.8f, side * r * 0.38f }, r * 0.5f, r * 0.14f, r * 0.04f, 0.0f, 12, bay);
+
+    // 함교: 갑판 오른쪽 뒤에 솟은 작은 타원 + 유리
+    AddEllipseSlab(b, { -r * 0.95f, r * 1.0f, r * 0.42f }, r * 0.4f, r * 0.24f, r * 0.42f, r * 0.08f, 14, hullLit);
+    AddEllipseSlab(b, { -r * 0.95f, r * 1.24f, r * 0.42f }, r * 0.28f, r * 0.16f, r * 0.1f, r * 0.04f, 14, glow);
+
+    // 뒤쪽 엔진 두 기: 선체 테두리에 파묻어 발처럼 보이지 않게 한다
+    for (int side = -1; side <= 1; side += 2)
+    {
+        const float z = side * r * 0.46f;
+        AddEllipseSlab(b, { -r * 1.78f, r * 0.42f, z }, r * 0.42f, r * 0.3f, r * 0.38f, r * 0.04f, 12, metal);
+        AddEllipseSlab(b, { -r * 2.08f, r * 0.42f, z }, r * 0.2f, r * 0.24f, r * 0.3f, r * 0.04f, 12, flame);
+    }
+}
+
 void LoadUnitModels()
 {
     for (int t = 0; t < 2; ++t)
     {
         const Color team = TeamColor(t == 0 ? TEAM_PLAYER : TEAM_ENEMY);
-        MeshBuilder worker, soldier;
-        worker.Reserve(256);
-        soldier.Reserve(320);
-        BuildWorkerModel(worker, team);
-        BuildSoldierModel(soldier, team);
-        g_unitModel[0][t] = LoadModelFromMesh(worker.Upload());
-        g_unitModel[1][t] = LoadModelFromMesh(soldier.Upload());
-        UseSceneShader(g_unitModel[0][t]);
-        UseSceneShader(g_unitModel[1][t]);
+        MeshBuilder parts[kUnitModelKinds];
+        for (MeshBuilder& mb : parts) mb.Reserve(384);
+        BuildWorkerModel(parts[0], team);
+        BuildSoldierModel(parts[1], team);
+        BuildFighterModel(parts[2], team);
+        BuildDroneModel(parts[3], team);
+        BuildCarrierModel(parts[4], team);
+        for (int k = 0; k < kUnitModelKinds; ++k)
+        {
+            g_unitModel[k][t] = LoadModelFromMesh(parts[k].Upload());
+            UseSceneShader(g_unitModel[k][t]);
+        }
     }
     g_unitModelsLoaded = true;
 }
@@ -1005,7 +1185,7 @@ void LoadUnitModels()
 void UnloadUnitModels()
 {
     if (!g_unitModelsLoaded) return;
-    for (int k = 0; k < 2; ++k)
+    for (int k = 0; k < kUnitModelKinds; ++k)
         for (int t = 0; t < 2; ++t) UnloadModel(g_unitModel[k][t]);
     g_unitModelsLoaded = false;
 }
@@ -1137,7 +1317,7 @@ void SetWorldModelShader(Shader s)
     if (g_terrain.loaded) g_terrain.model.materials[0].shader = s;
     if (g_scatter.loaded) g_scatter.model.materials[0].shader = s;
     if (g_unitModelsLoaded)
-        for (int k = 0; k < 2; ++k)
+        for (int k = 0; k < kUnitModelKinds; ++k)
             for (int t = 0; t < 2; ++t) g_unitModel[k][t].materials[0].shader = s;
 }
 
@@ -1467,6 +1647,19 @@ void DrawStructureBody(const Unit& u, float light, bool flash)
                   body(Color{ 42, 46, 56, 255 }));
         break;
 
+    case UnitKind::Airfield:
+    {
+        // 공항: 넓고 납작한 활주 갑판 + 한쪽에 관제탑 + 갑판에 착륙 표시
+        DrawBlock(center, size * 0.92f, size * 0.92f, baseZ, 14.0f * grow, body(Shade(team, 0.78f)));
+        DrawBlock(center, size * 0.74f, size * 0.30f, baseZ + 14.0f * grow, 2.0f * grow,
+                  body(Color{ 236, 232, 220, 255 })); // 활주 중심선
+        DrawBlock(Vector2{ center.x - size * 0.32f, center.y + size * 0.30f }, size * 0.22f, size * 0.22f,
+                  baseZ + 14.0f * grow, 34.0f * grow, body(Shade(team, 1.1f))); // 관제탑
+        DrawBlock(Vector2{ center.x - size * 0.32f, center.y + size * 0.30f }, size * 0.28f, size * 0.28f,
+                  baseZ + (14.0f + 34.0f) * grow, 8.0f * grow, body(Color{ 150, 230, 240, 255 })); // 관제실 유리
+        break;
+    }
+
     case UnitKind::Depot:
         // 보급고: 납작한 받침 + 원통 탱크
         DrawBlock(center, size * 0.8f, size * 0.8f, baseZ, 18.0f * grow, body(Shade(team, 0.8f)));
@@ -1598,6 +1791,15 @@ void DrawMobile(const World& world, const Unit& u, std::size_t slot, RenderCache
     const float    yaw       = cache.yaw[slot];
 
     if (selected) DrawGroundRing(map, ground, u.radius + 4.0f, GOLD);
+
+    // 나는 유닛은 지면에서 떨어져 있어 "어디 위에 있는지" 읽기 어렵다.
+    // 고른 기체는 지면까지 가는 가는 선을 그어 지상 좌표를 알려 준다 (그림자만으로는 부족하다).
+    if (selected && IsFlying(u.kind))
+    {
+        const float groundZ = HeightAt(map, ground);
+        DrawLine3D(ToRay(Vector3{ ground.x, ground.y, groundZ + kLineLift }), ToRay(Vector3{ ground.x, ground.y, p.z }),
+                   Fade(GOLD, 0.5f));
+    }
 
     DrawMobileBody(u, yaw, alpha, world.tick, flash);
 
@@ -1861,6 +2063,14 @@ void DrawUnitInfo(const World& world, const Unit& u, Rectangle panel, Language l
         if (u.team == TEAM_PLAYER && u.kind != UnitKind::Depot)
             Text(Tr(lang, "우클릭: 집결 지점 지정"), x + 100, y + 28, 16, LIGHTGRAY);
     }
+    else if (u.kind == UnitKind::Carrier)
+    {
+        // 모함은 스스로 쏘지 않는다. 대신 격납 상황을 보여 준다 (나가 있는 드론 포함).
+        const int total = DroneTotal(world, u);
+        Text(TextFormat(Tr(lang, "드론 %d / %d (격납 %d)   출격 거리 %.0f"), total, CARRIER_DRONES_MAX,
+                        u.drones, stats.range),
+             x, y + 28, 16, RAYWHITE);
+    }
     else
     {
         Text(TextFormat(Tr(lang, "공격 %d   사거리 %.0f   속도 %.0f"), stats.damage, stats.range, stats.speed), x,
@@ -1886,7 +2096,7 @@ void DrawSelectionPanel(const World& world, const InputState& state)
     const Rectangle panel = CommandPanelRect();
     DrawPanel(panel);
 
-    int workers = 0, soldiers = 0, buildings = 0, hp = 0, maxHp = 0;
+    int workers = 0, soldiers = 0, fighters = 0, buildings = 0, hp = 0, maxHp = 0;
     const Unit* first = nullptr;
     for (UnitHandle h : state.selection.units)
     {
@@ -1895,6 +2105,7 @@ void DrawSelectionPanel(const World& world, const InputState& state)
         if (first == nullptr) first = u;
         if (IsStructure(u->kind)) ++buildings;
         else if (u->kind == UnitKind::Worker) ++workers;
+        else if (u->kind == UnitKind::Fighter) ++fighters;
         else ++soldiers;
         hp    += u->hp;
         maxHp += StatsOf(u->kind).maxHp;
@@ -1904,7 +2115,8 @@ void DrawSelectionPanel(const World& world, const InputState& state)
     if (state.selection.units.size() == 1) DrawUnitInfo(world, *first, panel, state.language);
     else
     {
-        Text(TextFormat(Tr(state.language, "선택:  일꾼 %d   병사 %d   건물 %d"), workers, soldiers, buildings),
+        Text(TextFormat(Tr(state.language, "선택:  일꾼 %d   병사 %d   전투기 %d   건물 %d"), workers, soldiers,
+                        fighters, buildings),
              panel.x + 12, panel.y + 10, 19, GOLD);
         Text(TextFormat(Tr(state.language, "전체 체력 %d%%"), maxHp > 0 ? hp * 100 / maxHp : 0), panel.x + 12,
              panel.y + 38, 16, RAYWHITE);
@@ -1927,7 +2139,8 @@ void DrawHelp(const InputState& state)
         { Tr(lang, "[오른쪽 클릭]"), Tr(lang, "이동·공격·채집·집결   (Shift: 경유지)") },
         { key(k.attackMove) + " + [클릭]", Tr(lang, "공격 이동") },
         { key(k.stop) + " / " + key(k.hold), Tr(lang, "정지 / 위치 고수") },
-        { key(k.buildBarracks) + " / " + key(k.buildDepot), Tr(lang, "병영 / 보급고 건설 (일꾼)") },
+        { key(k.buildBarracks) + " / " + key(k.buildDepot) + " / " + key(k.buildAirfield),
+          Tr(lang, "병영 / 보급고 / 공항 건설 (일꾼)") },
         { key(k.train), Tr(lang, "생산 (건물 선택)") },
         { key(k.patrol) + " + [클릭]", Tr(lang, "두 지점 왕복 순찰 (만나는 적은 자동 교전)") },
         { Tr(lang, "[Ctrl+1~9] / [1~9]"), Tr(lang, "그룹 지정 / 선택  (두 번: 화면 이동)") },

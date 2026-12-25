@@ -11,6 +11,7 @@
 #include "core/simulation.h"
 
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -38,6 +39,13 @@ const char* Broken(const World& world)
         if (IsStructure(u.kind)) continue;
         const TileCoord t = world.map.TileAt(XY(u.position));
         if (!world.map.InBounds(t.x, t.y)) return "unit outside the map";
+        // 나는 유닛은 벽 위를 지나가는 것이 정상이다. 대신 지형 위 FLIGHT_HEIGHT에 떠 있어야 한다.
+        if (IsFlying(u.kind))
+        {
+            const float expected = world.map.HeightAt(XY(u.position)) + FLIGHT_HEIGHT;
+            if (std::fabs(u.position.z - expected) > 0.5f) return "flier off its cruising height";
+            continue;
+        }
         if (world.map.IsWall(t.x, t.y)) return "unit inside a wall";
     }
     return nullptr;

@@ -22,19 +22,40 @@ float Distance(Vector2 a, Vector2 b) { return std::sqrt(LengthSq(Vec2Sub(a, b)))
 
 // 높이를 뺀 지상 평면 거리. 도착·경유지·대형 판정은 전부 이것을 쓴다 —
 // 경사면에 서 있다고 해서 목표에서 "멀어진" 것으로 취급하면 안 되기 때문이다.
-// (사거리 판정은 반대로 높이를 포함한다: unit.h의 DistanceToBody)
+// 사거리 판정도 같은 이유로 평면 거리를 쓴다(unit.h의 GroundDistanceToBody).
+// 높이를 포함하는 DistanceToBody는 "건물에 붙었는가"처럼 실제로 닿아야 하는 판정에만 쓴다.
 float FlatDist(Vector3 a, Vector3 b) { return std::sqrt(GroundDistSq(a, b)); }
 
 // 지상 좌표를 현재 지형 높이에 올린 월드 좌표
 Vector3 Grounded(const World& world, Vector2 ground) { return world.map.OnGround(ground); }
 
+// 나는 유닛은 벽에 막히지 않으므로 맵 밖으로 나가는 것을 여기서만 막는다.
+// (지상 유닛은 PushOutOfWalls가 경계 밖 타일을 통행 불가로 보아 막아 준다)
+Vector2 InsideMap(const TileMap& map, Vector2 ground, float radius)
+{
+    if (!map.Enabled()) return ground;
+    const Vector2 lo = map.Min(), hi = map.Max();
+    return Vector2{ ClampF(ground.x, lo.x + radius, hi.x - radius),
+                    ClampF(ground.y, lo.y + radius, hi.y - radius) };
+}
+
+// 그 유닛이 (x, y)에 있을 때의 위치. 나는 유닛은 지형 위 FLIGHT_HEIGHT 높이에 뜨고 맵 안에 갇힌다.
+Vector3 Placed(const World& world, const Unit& u, Vector2 ground)
+{
+    if (!IsFlying(u.kind)) return world.map.OnGround(ground);
+    const Vector2 inside = InsideMap(world.map, ground, u.radius);
+    return XYZ(inside, world.map.OnGround(inside).z + FLIGHT_HEIGHT);
+}
+
 bool IsMobile(const Unit& u) { return u.alive && !IsStructure(u.kind); }
 
 float Reach(const Unit& u) { return u.radius + StatsOf(u.kind).range; }
 
+// 사거리는 지상 평면에서만 잰다 (GroundDistanceToBody 주석 참고).
+// 이 덕분에 지상 유닛이 머리 위 전투기를 쏠 수 있고, 전투기도 지상을 때릴 수 있다.
 bool InAttackRange(const Unit& attacker, const Unit& victim)
 {
-    return DistanceToBody(victim, attacker.position) <= Reach(attacker);
+    return GroundDistanceToBody(victim, attacker.position) <= Reach(attacker);
 }
 
 bool Touching(const Unit& u, const Unit& structure)
@@ -149,18 +170,20 @@ void ApplyMove(World& world, const Command& command, UnitOrder order)
     const int          count = static_cast<int>(movers.size());
     for (int k = 0; k < count; ++k)
     {
-        Unit&         u    = *movers[k];
-        const Vector2 slot = NearestPassable(world.map, GridSlot(XY(command.position), k, count), u.radius);
+        Unit& u = *movers[k];
+        // 나는 유닛은 통행 가능한 칸으로 당기지 않는다 (벽 위에 떠 있어도 된다)
+        const Vector2 raw  = GridSlot(XY(command.position), k, count);
+        const Vector2 slot = IsFlying(u.kind) ? raw : NearestPassable(world.map, raw, u.radius);
 
         if (command.queued && (u.order == UnitOrder::Move || u.order == UnitOrder::AttackMove))
         {
-            u.waypoints.push_back(Grounded(world, slot));
+            u.waypoints.push_back(Placed(world, u, slot));
         }
         else
         {
             SetOrder(u, order);
-            u.target = Grounded(world, slot);
-            starting.push_back(&u);
+            u.target = Placed(world, u, slot);
+            if (!IsFlying(u.kind)) starting.push_back(&u); // 경로탐색은 지상 유닛만
         }
     }
     ShareLeaderPath(world, starting, NearestPassable(world.map, XY(command.position), UNIT_RADIUS));
@@ -179,16 +202,17 @@ void ApplyPatrol(World& world, const Command& command)
     const int          count = static_cast<int>(movers.size());
     for (int k = 0; k < count; ++k)
     {
-        Unit&         u  = *movers[k];
-        const Vector2 to = NearestPassable(world.map, GridSlot(XY(command.position), k, count), u.radius);
+        Unit&         u   = *movers[k];
+        const Vector2 raw = GridSlot(XY(command.position), k, count);
+        const Vector2 to  = IsFlying(u.kind) ? raw : NearestPassable(world.map, raw, u.radius);
 
         const Vector3 from = u.position;
         SetOrder(u, UnitOrder::Patrol);
         u.patrolA       = from;
-        u.patrolB       = Grounded(world, to);
+        u.patrolB       = Placed(world, u, to);
         u.patrolForward = true;
         u.target        = u.patrolB;
-        starting.push_back(&u);
+        if (!IsFlying(u.kind)) starting.push_back(&u);
     }
     ShareLeaderPath(world, starting, NearestPassable(world.map, XY(command.position), UNIT_RADIUS));
 }
@@ -198,7 +222,8 @@ void EjectUnits(World& world)
 {
     for (Unit& u : world.units)
     {
-        if (!IsMobile(u) || CircleClear(world.map, XY(u.position), u.radius * 0.5f)) continue;
+        if (!IsMobile(u) || IsFlying(u.kind)) continue; // 나는 유닛은 건물 위를 지난다
+        if (CircleClear(world.map, XY(u.position), u.radius * 0.5f)) continue;
         u.position         = Grounded(world, NearestPassable(world.map, XY(u.position), u.radius));
         u.previousPosition = u.position;
     }
@@ -355,7 +380,7 @@ UnitHandle FindEnemy(const World& world, const Unit& u, float range, std::vector
         const Unit& other = world.units[j];
         if (!other.alive || !IsHostile(u, other) || !CanSee(world, u.team, other)) continue;
 
-        const float d = DistanceToBody(other, u.position);
+        const float d = GroundDistanceToBody(other, u.position);
         if (d > range) continue;
 
         const bool mobile = !IsStructure(other.kind);
@@ -398,7 +423,7 @@ bool Engage(const World& world, Unit& u, std::uint32_t index, float range, bool 
             std::vector<int>& scratch)
 {
     const Unit* enemy = Resolve(world, u.engage);
-    if (enemy != nullptr && DistanceToBody(*enemy, u.position) > (chase ? range * 1.5f : range))
+    if (enemy != nullptr && GroundDistanceToBody(*enemy, u.position) > (chase ? range * 1.5f : range))
     {
         enemy    = nullptr;
         u.engage = UnitHandle{};
@@ -411,8 +436,10 @@ bool Engage(const World& world, Unit& u, std::uint32_t index, float range, bool 
     }
     if (enemy == nullptr) return false;
 
+    // 나는 유닛은 건물 옆에 "붙을" 필요가 없다 (ApproachPoint는 통행 가능한 칸으로 당긴다)
+    const bool approach = IsStructure(enemy->kind) && !IsFlying(u.kind);
     goal = InAttackRange(u, *enemy) ? XY(u.position)
-         : (IsStructure(enemy->kind) ? ApproachPoint(world, u, *enemy) : XY(enemy->position));
+         : (approach ? ApproachPoint(world, u, *enemy) : XY(enemy->position));
     return true;
 }
 
@@ -463,7 +490,22 @@ bool DecideGather(World& world, Unit& u, Vector2& goal)
 bool Decide(World& world, std::uint32_t index, Vector2& goal, std::vector<int>& scratch)
 {
     Unit&      u      = world.units[index];
-    const bool combat = u.kind == UnitKind::Soldier;
+    const bool combat = u.kind == UnitKind::Soldier || u.kind == UnitKind::Fighter ||
+                        u.kind == UnitKind::Drone || u.kind == UnitKind::Carrier;
+
+    // 드론은 플레이어의 명령을 받지 않는다. 모함에서 DRONE_LEASH 안에 머무르며 적을 요격하고,
+    // 적이 없으면 모함으로 돌아간다 (UpdateCarriers가 가까워진 드론을 다시 싣는다).
+    if (u.kind == UnitKind::Drone)
+    {
+        const Unit* mother = Resolve(world, u.carrier);
+        if (mother == nullptr) return false; // 모함을 잃었다: UpdateCarriers가 곧 치운다
+        const Vector2 home   = XY(mother->position);
+        const bool    onLeash = Distance(XY(u.position), home) <= DRONE_LEASH;
+        if (onLeash && Engage(world, u, index, AGGRO_RANGE, true, goal, scratch)) return true;
+        u.engage = UnitHandle{};
+        goal     = home;
+        return true;
+    }
 
     switch (u.order)
     {
@@ -515,7 +557,8 @@ bool Decide(World& world, std::uint32_t index, Vector2& goal, std::vector<int>& 
         }
         u.engage = u.targetUnit;
         if (InAttackRange(u, *victim)) return false;
-        goal = IsStructure(victim->kind) ? ApproachPoint(world, u, *victim) : XY(victim->position);
+        goal = (IsStructure(victim->kind) && !IsFlying(u.kind)) ? ApproachPoint(world, u, *victim)
+                                                                  : XY(victim->position);
         return true;
     }
 
@@ -558,17 +601,18 @@ bool Decide(World& world, std::uint32_t index, Vector2& goal, std::vector<int>& 
 // goal까지 직선으로 갈 수 있으면 바로, 아니면 경로를 요청한다
 void Navigate(const World& world, Unit& u, Vector2 goal)
 {
-    if (LineClear(world.map, XY(u.position), goal, u.radius * 0.9f))
+    // 나는 유닛은 지형을 무시하므로 언제나 목표를 향해 똑바로 간다 (경로탐색 없음)
+    if (IsFlying(u.kind) || LineClear(world.map, XY(u.position), goal, u.radius * 0.9f))
     {
         u.path.clear();
         u.needsPath = false;
-        u.navGoal   = Grounded(world, goal);
+        u.navGoal   = Placed(world, u, goal);
     }
     else if (Distance(goal, XY(u.navGoal)) > TILE_SIZE || (u.path.empty() && !u.needsPath))
     {
         u.path.clear();
         u.needsPath = true;
-        u.navGoal   = Grounded(world, goal);
+        u.navGoal   = Placed(world, u, goal);
     }
 }
 
@@ -656,6 +700,8 @@ void MoveUnits(World& world, const std::vector<char>& wants, float dt)
             const Unit& a = units[i];
             const Unit& b = units[j];
             if (!IsMobile(b) || b.order == UnitOrder::Gather) continue;
+            // 하늘과 땅은 서로 밀지 않는다 (같은 층끼리만 자리를 다툰다)
+            if (IsFlying(a.kind) != IsFlying(b.kind)) continue;
 
             const Vector2 diff    = Vec2Sub(XY(a.position), XY(b.position)); // b -> a 방향
             const float   distSq  = LengthSq(diff);
@@ -705,7 +751,13 @@ void MoveUnits(World& world, const std::vector<char>& wants, float dt)
 
         // 속도는 지상 평면에만 있다. 평면에서 민 뒤 그 지점의 지형 높이로 z를 맞춘다 —
         // 지상 유닛은 언제나 지면에 붙어 있으므로 z는 (x, y)에서 파생되는 값이다.
-        const Vector2 moved  = Vector2{ u.position.x + v.x * dt, u.position.y + v.y * dt };
+        // 나는 유닛은 벽 충돌을 건너뛰고 그 지점 지형 위 FLIGHT_HEIGHT에 떠 있는다.
+        const Vector2 moved = Vector2{ u.position.x + v.x * dt, u.position.y + v.y * dt };
+        if (IsFlying(u.kind))
+        {
+            u.position = Placed(world, u, moved);
+            continue; // 막힐 일이 없으므로 경로 재계산 판정도 필요 없다
+        }
         const Vector2 pushed = PushOutOfWalls(world.map, moved, XY(u.previousPosition), u.radius);
         u.position = Grounded(world, pushed);
 
@@ -737,10 +789,13 @@ void ResolveAttacks(World& world)
         if (u.cooldown > 0) --u.cooldown;
         if (u.cooldown > 0) continue;
 
+        // 모함은 무장이 없다(공격 0): 교전은 전부 드론이 한다. 공격 명령을 받아도 쏘지 않는다.
+        if (StatsOf(u.kind).damage <= 0) continue;
+        const bool armed = u.kind == UnitKind::Soldier || u.kind == UnitKind::Fighter ||
+                           u.kind == UnitKind::Drone;
         const bool attacking = u.order == UnitOrder::Attack ||
-                               (u.kind == UnitKind::Soldier &&
-                                (u.order == UnitOrder::Idle || u.order == UnitOrder::Hold ||
-                                 u.order == UnitOrder::AttackMove || u.order == UnitOrder::Patrol));
+                               (armed && (u.order == UnitOrder::Idle || u.order == UnitOrder::Hold ||
+                                          u.order == UnitOrder::AttackMove || u.order == UnitOrder::Patrol));
         if (!attacking) continue;
 
         const Unit* victim = Resolve(world, u.engage);
@@ -813,6 +868,17 @@ void AdvanceProduction(World& world)
         // SpawnUnit이 배열을 재할당할 수 있으므로 값을 복사해 둔다
         const Unit      building = world.units[i];
         const UnitKind  kind     = building.queue.front();
+
+        // 모함의 드론은 밖으로 나오지 않고 격납고에 실린다 (한도를 넘으면 그냥 버린다)
+        if (building.kind == UnitKind::Carrier)
+        {
+            Unit& carrier = world.units[i];
+            carrier.queue.erase(carrier.queue.begin());
+            carrier.progress = 0;
+            if (DroneTotal(world, HandleOf(world, static_cast<std::uint32_t>(i))) < CARRIER_DRONES_MAX)
+                ++carrier.drones;
+            continue;
+        }
         const Rectangle r        = FootprintOf(building);
         const float     pad      = StatsOf(kind).radius + 2.0f;
         const Vector2   toward   = building.hasRally ? XY(building.rally)
@@ -841,6 +907,67 @@ void AdvanceProduction(World& world)
             }
         }
         ApplyCommand(world, rally);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 드론 항공모함
+//  교전 상대가 사거리 안에 들어오면 격납고의 드론을 한 틱에 한 기씩 내보내고,
+//  싸울 일이 없어져 드론이 모함에 다시 붙으면 거둬들인다.
+//  드론은 모함에 매여 있어서, 모함이 떨어지면 함께 사라진다.
+// ---------------------------------------------------------------------------
+void UpdateCarriers(World& world)
+{
+    const std::uint32_t count = static_cast<std::uint32_t>(world.units.size());
+
+    // 1) 모함별로 나가 있는 드론 수를 센다. 모함을 잃은 드론은 여기서 같이 사라진다.
+    std::vector<int> launched(count, 0);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        const Unit& d = world.units[i];
+        if (!d.alive || d.kind != UnitKind::Drone) continue;
+        if (Resolve(world, d.carrier) == nullptr) { RemoveUnit(world, HandleOf(world, i)); continue; }
+        ++launched[d.carrier.index];
+    }
+
+    // 2) 가까이 붙은 드론을 거둔다 (모함도 드론도 지금 싸우고 있지 않을 때만)
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        const Unit& d = world.units[i];
+        if (!d.alive || d.kind != UnitKind::Drone || Resolve(world, d.engage) != nullptr) continue;
+        Unit* mother = Resolve(world, d.carrier);
+        if (mother == nullptr || Resolve(world, mother->engage) != nullptr) continue;
+        if (Distance(XY(d.position), XY(mother->position)) > mother->radius + DRONE_DOCK_RANGE) continue;
+
+        ++mother->drones;
+        --launched[d.carrier.index];
+        RemoveUnit(world, HandleOf(world, i));
+    }
+
+    // 3) 교전 상대가 사거리 안이면 한 기씩 내보낸다 (SpawnUnit이 배열을 재할당할 수 있다)
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        if (!world.units[i].alive || world.units[i].kind != UnitKind::Carrier) continue;
+        if (world.units[i].drones <= 0) continue;
+
+        const Unit* enemy = Resolve(world, world.units[i].engage);
+        if (enemy == nullptr || !InAttackRange(world.units[i], *enemy)) continue;
+
+        // 모함 둘레에 고르게 흩어 놓는다 (같은 자리에 겹쳐 나오지 않게).
+        // SpawnUnit이 배열을 재할당하므로 필요한 값은 미리 복사한다.
+        const float   angle = (launched[i] + world.units[i].id) * 2.39996323f; // 황금각
+        const float   reach = world.units[i].radius + 18.0f;
+        const int     team  = world.units[i].team;
+        // 모함이 맵 가장자리에 있으면 드론이 맵 밖에서 태어날 수 있다
+        const Vector2 at = InsideMap(world.map,
+                                     Vector2{ world.units[i].position.x + std::cos(angle) * reach,
+                                              world.units[i].position.y + std::sin(angle) * reach },
+                                     StatsOf(UnitKind::Drone).radius);
+
+        const UnitHandle born = SpawnUnit(world, at, UnitKind::Drone, team);
+        if (Unit* drone = Resolve(world, born)) drone->carrier = HandleOf(world, i);
+        --world.units[i].drones;
+        ++launched[i];
     }
 }
 
@@ -915,6 +1042,7 @@ void SimulateTick(World& world, float dt)
     ResolveAttacks(world);
     AdvanceConstruction(world);
     AdvanceProduction(world);
+    UpdateCarriers(world);
     RemoveEmptyMines(world);
     CheckVictory(world);
 

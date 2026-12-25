@@ -7,13 +7,19 @@
   "max_supply": 100,
   "ai_workers": 11,
   "ai_barracks": 2,
+  "ai_airfields": 1,
+  "ai_carriers": 1,
   "ai_first_wave_sec": 300,
   "ai_wave_size": 10,
   "units": {
     "Worker": {"hp": 40, "radius": 11, "speed": 150, "damage": 4, "range": 8, "cooldown": 20, "cost": 50, "build_ticks": 160, "supply_used": 1, "sight": 240},
     "Soldier": {"hp": 80, "radius": 14, "speed": 160, "damage": 10, "range": 60, "cooldown": 20, "cost": 75, "build_ticks": 200, "supply_used": 2, "sight": 280},
+    "Fighter": {"hp": 70, "radius": 16, "speed": 230, "damage": 12, "range": 90, "cooldown": 16, "cost": 125, "build_ticks": 320, "supply_used": 3, "sight": 340},
+    "Drone": {"hp": 26, "radius": 9, "speed": 235, "damage": 5, "range": 50, "cooldown": 12, "cost": 40, "build_ticks": 140, "supply_used": 0, "sight": 200},
+    "Carrier": {"hp": 420, "radius": 18, "speed": 115, "damage": 0, "range": 200, "cooldown": 0, "cost": 400, "build_ticks": 900, "supply_used": 6, "sight": 420},
     "Base": {"hp": 2000, "supply_provided": 10, "sight": 360},
     "Barracks": {"hp": 600, "cost": 150, "build_ticks": 500, "sight": 280},
+    "Airfield": {"hp": 500, "cost": 225, "build_ticks": 700, "sight": 300},
     "Depot": {"hp": 300, "cost": 100, "build_ticks": 300, "supply_provided": 8, "sight": 240}
   }
 }

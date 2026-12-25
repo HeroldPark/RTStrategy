@@ -37,6 +37,13 @@ constexpr int   MAX_TILE_LEVEL    = 9;     // 맵 파일에 쓸 수 있는 최�
 constexpr int   MAX_WALKABLE_STEP = 1;     // 인접 타일 고도차가 이보다 크면 절벽: 통행 불가
 constexpr float SLOPE_COST        = 1.6f;  // 경사 한 단계를 오르내릴 때 A* 비용 배수
 constexpr float HIGH_GROUND_SIGHT = 1.25f; // 고지대에 선 유닛의 시야 배수 (단계당)
+constexpr float FLIGHT_HEIGHT     = 110.0f; // 나는 유닛이 지형 위로 떠 있는 높이
+
+// --- 드론 항공모함 ---
+constexpr int   CARRIER_DRONES_START = 5;     // 완성될 때 싣고 나오는 드론 수
+constexpr int   CARRIER_DRONES_MAX   = 10;    // 격납고 최대 (생산으로 여기까지 채운다)
+constexpr float DRONE_LEASH          = 300.0f; // 드론이 모함에서 떨어질 수 있는 최대 거리
+constexpr float DRONE_DOCK_RANGE     = 34.0f;  // 이만큼 가까워지면 모함에 다시 실린다
 
 // --- 전투 / 경제 (비용·능력치 같은 밸런스 값은 core/rules.h + assets/data/rules.json) ---
 constexpr float AGGRO_RANGE      = 220.0f; // 자동으로 적을 발견하는 거리

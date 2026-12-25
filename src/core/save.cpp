@@ -16,7 +16,7 @@ namespace rts
 namespace
 {
 
-constexpr std::uint32_t kVersion     = 3; // v3: 3D 전환 — 위치가 Vector3, TileMap에 levels 추가
+constexpr std::uint32_t kVersion     = 5; // v5: 드론 항공모함 — Unit에 carrier/drones 추가, UnitKind 값이 또 밀렸다
 constexpr std::uint32_t kWorldMagic  = 0x57535452; // "RTSW"
 constexpr std::uint32_t kGameMagic   = 0x47535452; // "RTSG"
 constexpr std::uint32_t kReplayMagic = 0x52535452; // "RTSR"
@@ -105,6 +105,7 @@ template <class A> void Visit(A& a, Unit& u)
     Visit(a, u.navGoal);  Visit(a, u.path);        Visit(a, u.needsPath); Visit(a, u.stuckTicks);
     Visit(a, u.cooldown); Visit(a, u.attackTick);  Visit(a, u.hitTick);   Visit(a, u.attackPoint);
     Visit(a, u.carrying); Visit(a, u.workTicks);   Visit(a, u.resources);
+    Visit(a, u.carrier);  Visit(a, u.drones);
     Visit(a, u.tileX);    Visit(a, u.tileY);       Visit(a, u.complete);  Visit(a, u.progress);
     Visit(a, u.queue);    Visit(a, u.rally);       Visit(a, u.hasRally);
 }

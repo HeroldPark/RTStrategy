@@ -151,6 +151,7 @@ bool PickAt(const World& world, const Camera3D& cam, Vector2 mouse, float alpha,
     {
         const Unit& u = world.units[i];
         if (!u.alive || !CanSee(world, viewTeam, u)) continue;
+        if (u.kind == UnitKind::Drone) continue; // 드론은 모함의 일부라 따로 고를 수 없다
 
         const bool    mobile    = !IsStructure(u.kind);
         const Vector3 renderPos = mobile ? RenderPositionOf(u, alpha) : u.position;
@@ -197,6 +198,7 @@ void SelectBox(const World& world, const Camera3D& cam, Rectangle box, InputStat
     {
         const Unit& u = world.units[i];
         if (!u.alive || !CanSee(world, ViewTeam(state), u)) continue;
+        if (u.kind == UnitKind::Drone) continue; // 드론은 모함의 일부라 따로 고를 수 없다
 
         // 개체를 화면에 투영해 화면 사각형과 겹치는지 본다 (그림과 같은 투영을 쓰므로 눈에 보이는 대로).
         bool hit = false;
@@ -324,11 +326,18 @@ void StartPlacing(const World& world, InputState& state, UnitKind kind)
 // 선택한 건물 중 대기열이 가장 짧은 곳에서 생산
 void Train(World& world, InputState& state, UnitKind kind)
 {
-    const UnitKind where = (kind == UnitKind::Worker) ? UnitKind::Base : UnitKind::Barracks;
+    const UnitKind where = kind == UnitKind::Worker  ? UnitKind::Base
+                         : kind == UnitKind::Fighter ? UnitKind::Airfield
+                         : kind == UnitKind::Carrier ? UnitKind::Airfield
+                         : kind == UnitKind::Drone   ? UnitKind::Carrier
+                                                     : UnitKind::Barracks;
     UnitHandle     best;
     std::size_t    bestQueue = 0;
     bool           found     = false;
-    for (UnitHandle h : OwnedSelection(world, state.selection).buildings)
+    const Owned    owned     = OwnedSelection(world, state.selection);
+    // 모함은 움직이는 유닛이라 buildings가 아니라 mobile에 들어 있다
+    const std::vector<UnitHandle>& from = (where == UnitKind::Carrier) ? owned.mobile : owned.buildings;
+    for (UnitHandle h : from)
     {
         const Unit* b = Resolve(world, h);
         if (b->kind != where || !b->complete) continue;
@@ -352,7 +361,11 @@ void DoAction(World& world, InputState& state, UiAction action)
     {
     case UiAction::TrainWorker:   Train(world, state, UnitKind::Worker); break;
     case UiAction::TrainSoldier:  Train(world, state, UnitKind::Soldier); break;
+    case UiAction::TrainFighter:  Train(world, state, UnitKind::Fighter); break;
+    case UiAction::TrainCarrier:  Train(world, state, UnitKind::Carrier); break;
+    case UiAction::TrainDrone:    Train(world, state, UnitKind::Drone); break;
     case UiAction::BuildBarracks: StartPlacing(world, state, UnitKind::Barracks); break;
+    case UiAction::BuildAirfield: StartPlacing(world, state, UnitKind::Airfield); break;
     case UiAction::BuildDepot:    StartPlacing(world, state, UnitKind::Depot); break;
     case UiAction::AttackMove:
         if (!owned.mobile.empty()) state.mode = InputMode::AttackMove;
@@ -630,10 +643,27 @@ void UpdateGameInput(World& world, RtsCamera& camera, InputState& state, float a
         if (IsKeyPressed(state.keys.patrol)) DoAction(world, state, UiAction::Patrol);
         if (IsKeyPressed(state.keys.buildBarracks)) DoAction(world, state, UiAction::BuildBarracks);
         if (IsKeyPressed(state.keys.buildDepot)) DoAction(world, state, UiAction::BuildDepot);
-        if (IsKeyPressed(state.keys.train) && !owned.buildings.empty() && owned.mobile.empty())
+        if (IsKeyPressed(state.keys.buildAirfield)) DoAction(world, state, UiAction::BuildAirfield);
+        // 모함을 고르고 있으면 Q는 드론 생산 (모함은 움직이는 유닛이다)
+        const bool hasCarrier = std::any_of(owned.mobile.begin(), owned.mobile.end(), [&](UnitHandle h) {
+            return Resolve(world, h)->kind == UnitKind::Carrier;
+        });
+        if (IsKeyPressed(state.keys.train) && hasCarrier) DoAction(world, state, UiAction::TrainDrone);
+        else if (!owned.buildings.empty() && owned.mobile.empty())
         {
-            const bool base = Resolve(world, owned.buildings.front())->kind == UnitKind::Base;
-            DoAction(world, state, base ? UiAction::TrainWorker : UiAction::TrainSoldier);
+            const UnitKind building = Resolve(world, owned.buildings.front())->kind;
+            if (IsKeyPressed(state.keys.train))
+            {
+                switch (building)
+                {
+                case UnitKind::Base:     DoAction(world, state, UiAction::TrainWorker); break;
+                case UnitKind::Airfield: DoAction(world, state, UiAction::TrainFighter); break;
+                default:                 DoAction(world, state, UiAction::TrainSoldier); break;
+                }
+            }
+            // 두 번째 생산 키: 지금은 공항의 항공모함
+            if (IsKeyPressed(state.keys.train2) && building == UnitKind::Airfield)
+                DoAction(world, state, UiAction::TrainCarrier);
         }
         if (state.sandbox)
         {

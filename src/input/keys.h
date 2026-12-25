@@ -12,7 +12,8 @@ struct KeyBindings
 {
     int panUp = KEY_W, panDown = KEY_S, panLeft = KEY_A, panRight = KEY_D; // 방향키는 항상 동작
     int attackMove = KEY_F, stop = KEY_X, hold = KEY_H;
-    int buildBarracks = KEY_B, buildDepot = KEY_V, train = KEY_Q;
+    int buildBarracks = KEY_B, buildDepot = KEY_V, buildAirfield = KEY_N;
+    int train = KEY_Q, train2 = KEY_E; // 한 건물이 두 가지를 뽑을 때 두 번째 (공항: Q 전투기 / E 항공모함)
     int help = KEY_F1, paths = KEY_F3, quickSave = KEY_F5, quickLoad = KEY_F9;
     int speedUp = KEY_EQUAL, speedDown = KEY_MINUS;
     int spawn = KEY_F2, remove = KEY_DELETE; // 샌드박스 전용

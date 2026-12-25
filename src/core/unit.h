@@ -18,8 +18,12 @@ enum class UnitKind : std::uint8_t
 {
     Worker,
     Soldier,
+    Fighter,  // 전투기: 지형을 무시하고 나는 유닛
+    Drone,    // 드론: 항공모함에서 출격하는 소형 요격기 (따로 명령할 수 없다)
+    Carrier,  // 드론 항공모함: 드론을 싣고 다니며 교전할 때 내보낸다
     Base,     // 본진: 일꾼 생산, 광물 반납
     Barracks, // 병영: 병사 생산
+    Airfield, // 공항: 전투기·드론 항공모함 생산
     Depot,    // 보급고: 인구 한도 증가
     Mine      // 광산 (중립)
 };
@@ -31,6 +35,15 @@ constexpr int TEAM_ENEMY   = 2;
 inline const KindStats& StatsOf(UnitKind kind) { return GetRules().kinds[static_cast<int>(kind)]; }
 
 inline bool IsStructure(UnitKind kind) { return StatsOf(kind).tiles > 0; }
+
+// 나는 유닛인가. 능력치가 아니라 종류로 정해지는 성질이라 rules.json이 아니라 여기에 둔다.
+//  - 지형을 무시한다: 경로탐색을 하지 않고 벽·절벽·건물을 그대로 지나간다
+//  - 지면이 아니라 지형 위 FLIGHT_HEIGHT 높이를 난다
+//  - 밀어내기(separation)는 같은 층끼리만 (지상 유닛과 겹쳐도 서로 밀지 않는다)
+inline bool IsFlying(UnitKind kind)
+{
+    return kind == UnitKind::Fighter || kind == UnitKind::Drone || kind == UnitKind::Carrier;
+}
 
 // 개체가 따르고 있는 명령
 enum class UnitOrder : std::uint8_t
@@ -98,6 +111,10 @@ struct Unit
     int           workTicks  = 0; // 채집 진행
     int           resources  = 0; // 광산 잔량
 
+    // --- 드론 항공모함 ---
+    UnitHandle    carrier;      // 드론: 소속 모함 (모함이 사라지면 드론도 사라진다)
+    int           drones   = 0; // 모함: 격납고에 들어 있는(아직 내보내지 않은) 드론 수
+
     // --- 건물 ---
     int                   tileX    = 0; // 왼쪽 위 타일
     int                   tileY    = 0;
@@ -116,6 +133,7 @@ inline Rectangle FootprintOf(const Unit& u)
 }
 
 // 개체 몸체에서 point에 가장 가까운 점까지의 거리 (몸체 안이면 0). 높이차를 포함한다.
+// 실제로 "닿아야" 하는 판정(채집·건설처럼 건물에 붙기)에 쓴다. 사거리는 아래 GroundDistanceToBody.
 inline float DistanceToBody(const Unit& u, Vector3 point)
 {
     if (IsStructure(u.kind))
@@ -127,6 +145,20 @@ inline float DistanceToBody(const Unit& u, Vector3 point)
         return std::sqrt(flat + dz * dz);
     }
     return std::fmax(0.0f, std::sqrt(LengthSq(Vec3Sub(point, u.position))) - u.radius);
+}
+
+// 높이를 무시하고 지상 평면에서만 잰 거리. 사거리 판정은 이것을 쓴다 —
+// 높이까지 넣으면 지상 유닛이 머리 위 전투기를 영영 맞힐 수 없다(사거리 < 비행 고도).
+// 2D 시절과 같은 규칙이라 지상전의 감각도 그대로 유지된다.
+inline float GroundDistanceToBody(const Unit& u, Vector3 point)
+{
+    if (IsStructure(u.kind))
+    {
+        const Rectangle r = FootprintOf(u);
+        const Vector2 nearest{ ClampF(point.x, r.x, r.x + r.width), ClampF(point.y, r.y, r.y + r.height) };
+        return std::sqrt(LengthSq(Vec2Sub(XY(point), nearest)));
+    }
+    return std::fmax(0.0f, std::sqrt(GroundDistSq(point, u.position)) - u.radius);
 }
 
 // 이전 틱 위치와 현재 틱 위치 사이를 alpha(0~1)로 보간한 "그리는 위치".

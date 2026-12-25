@@ -42,8 +42,10 @@ UnitHandle SpawnUnit(World& world, Vector2 position, UnitKind kind, int team)
     u.team             = static_cast<std::uint8_t>(team);
     u.hp               = StatsOf(kind).maxHp;
     u.radius           = StatsOf(kind).radius;
-    // 지상 좌표를 받아 그 지점의 지면 높이에 올려놓는다
-    const Vector3 placed = world.map.OnGround(position);
+    if (kind == UnitKind::Carrier) u.drones = CARRIER_DRONES_START; // 완성될 때 이미 싣고 나온다
+    // 지상 좌표를 받아 그 지점의 지면 높이에 올려놓는다 (나는 유닛은 그 위 FLIGHT_HEIGHT)
+    Vector3 placed = world.map.OnGround(position);
+    if (IsFlying(kind)) placed.z += FLIGHT_HEIGHT;
     u.position         = placed;
     u.previousPosition = placed;
     u.target           = placed;
@@ -149,15 +151,41 @@ int SupplyCap(const World& world, int team)
     return std::min(cap, GetRules().maxSupply);
 }
 
+int DroneTotal(const World& world, const Unit& carrier)
+{
+    if (carrier.kind != UnitKind::Carrier) return 0;
+    int out = 0;
+    for (const Unit& u : world.units)
+    {
+        if (!u.alive || u.kind != UnitKind::Drone) continue;
+        const Unit* mother = Resolve(world, u.carrier);
+        if (mother != nullptr && mother->id == carrier.id) ++out; // id는 재사용하지 않는다
+    }
+    return carrier.drones + out;
+}
+
+int DroneTotal(const World& world, UnitHandle carrier)
+{
+    const Unit* c = Resolve(world, carrier);
+    return c == nullptr ? 0 : DroneTotal(world, *c);
+}
+
 const char* TrainError(const World& world, UnitHandle building, UnitKind kind)
 {
     const Unit* b = Resolve(world, building);
     if (b == nullptr) return "건물이 없습니다";
     const bool canTrain = (b->kind == UnitKind::Base && kind == UnitKind::Worker) ||
-                          (b->kind == UnitKind::Barracks && kind == UnitKind::Soldier);
+                          (b->kind == UnitKind::Barracks && kind == UnitKind::Soldier) ||
+                          (b->kind == UnitKind::Airfield &&
+                           (kind == UnitKind::Fighter || kind == UnitKind::Carrier)) ||
+                          (b->kind == UnitKind::Carrier && kind == UnitKind::Drone);
     if (!canTrain) return "이 건물에서는 생산할 수 없습니다";
     if (!b->complete) return "아직 공사 중입니다";
     if (static_cast<int>(b->queue.size()) >= MAX_QUEUE) return "생산 대기열이 가득 찼습니다";
+    // 드론은 모함의 격납고에 들어간다: 이미 낸 드론 + 격납 + 대기열이 한도를 넘을 수 없다
+    if (kind == UnitKind::Drone && DroneTotal(world, building) + static_cast<int>(b->queue.size()) >=
+                                       CARRIER_DRONES_MAX)
+        return "격납고가 가득 찼습니다";
     if (world.minerals[b->team] < StatsOf(kind).cost) return "광물이 부족합니다";
     if (SupplyUsed(world, b->team) + StatsOf(kind).supplyUsed > SupplyCap(world, b->team))
         return "인구 한도입니다 (보급고를 지으세요)";
@@ -172,7 +200,8 @@ TileCoord FootprintTile(const TileMap& map, UnitKind kind, Vector2 center)
 
 const char* BuildError(const World& world, int team, UnitKind kind, Vector2 center)
 {
-    if (kind != UnitKind::Barracks && kind != UnitKind::Depot && kind != UnitKind::Base)
+    if (kind != UnitKind::Barracks && kind != UnitKind::Airfield && kind != UnitKind::Depot &&
+        kind != UnitKind::Base)
         return "지을 수 없는 건물입니다";
     if (!world.map.Enabled()) return "맵이 없습니다";
     if (world.minerals[team] < StatsOf(kind).cost) return "광물이 부족합니다";

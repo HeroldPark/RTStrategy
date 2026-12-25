@@ -19,8 +19,12 @@ const std::unordered_map<std::string, std::string>& Table()
         // 유닛/건물 이름 (DisplayName, 버튼 라벨, 생산 대기열 표시가 함께 쓴다)
         { "일꾼", "Worker" },
         { "병사", "Soldier" },
+        { "전투기", "Fighter" },
+        { "드론", "Drone" },
+        { "항공모함", "Carrier" },
         { "본진", "Base" },
         { "병영", "Barracks" },
+        { "공항", "Airfield" },
         { "보급고", "Depot" },
         { "광산", "Mine" },
 
@@ -42,6 +46,13 @@ const std::unordered_map<std::string, std::string>& Table()
         { "자리를 지키며 사거리 안의 적만 공격", "Hold position, attack only enemies in range" },
         { "지점과 지금 자리를 왕복, 만나는 적은 자동 교전", "Patrol between this spot and a point, auto-engages enemies met" },
         { "병사 생산 · ", "Train Soldier · " },
+        { "전투기 생산 · ", "Train Fighter · " },
+        { "지형을 무시하고 나는 전투 유닛 · ", "Flying combat unit, ignores terrain · " },
+        { "드론 ", "Carries " },
+        { "기를 싣고 나온다 · ", " drones when built · " },
+        { "모함 격납고를 채운다 (최대 ", "Refill the carrier's bays (max " },
+        { "기) · ", ") · " },
+        { "드론 %d / %d (격납 %d)   출격 거리 %.0f", "Drones %d / %d (%d stowed)   Launch range %.0f" },
         { "인구 +", "Supply +" },
         { "광물 채집과 건설 · ", "Gather minerals and build · " },
         { "전투 유닛 · ", "Combat unit · " },
@@ -76,7 +87,9 @@ const std::unordered_map<std::string, std::string>& Table()
         { "고도 %d", "Elevation %d" },
 
         // 선택 패널 (render.cpp DrawSelectionPanel)
-        { "선택:  일꾼 %d   병사 %d   건물 %d", "Selected:  Workers %d   Soldiers %d   Buildings %d" },
+        { "선택:  일꾼 %d   병사 %d   전투기 %d   건물 %d",
+          "Selected:  Workers %d   Soldiers %d   Fighters %d   Buildings %d" },
+        { "격납고가 가득 찼습니다", "The carrier's bays are full" },
         { "전체 체력 %d%%", "Total HP %d%%" },
 
         // 도움말 (render.cpp DrawHelp)
@@ -85,7 +98,7 @@ const std::unordered_map<std::string, std::string>& Table()
         { "[오른쪽 클릭]", "[Right click]" },
         { "이동·공격·채집·집결   (Shift: 경유지)", "Move/attack/gather/rally   (Shift: waypoint)" },
         { "정지 / 위치 고수", "Stop / Hold position" },
-        { "병영 / 보급고 건설 (일꾼)", "Build Barracks / Depot (worker)" },
+        { "병영 / 보급고 / 공항 건설 (일꾼)", "Build Barracks / Depot / Airfield (worker)" },
         { "생산 (건물 선택)", "Train (select building)" },
         { "두 지점 왕복 순찰 (만나는 적은 자동 교전)", "Patrol back and forth (auto-engages enemies met)" },
         { "[Ctrl+1~9] / [1~9]", "[Ctrl+1-9] / [1-9]" },

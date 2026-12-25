@@ -58,6 +58,10 @@ int                     AliveCount(const World& world); // 건물 포함 전체
 // --- 경제 조회 (입력과 AI가 명령을 내리기 전에 확인할 때도 쓴다) ---
 int SupplyUsed(const World& world, int team); // 살아 있는 유닛 + 생산 대기열
 int SupplyCap(const World& world, int team);  // 완성된 건물 합 (최대 maxSupply)
+// 모함이 가진 드론 수 = 격납고에 든 것 + 지금 나가 있는 것. 모함이 아니면 0.
+int DroneTotal(const World& world, UnitHandle carrier);
+int DroneTotal(const World& world, const Unit& carrier);
+
 // 가능하면 nullptr, 아니면 이유 (HUD에 그대로 표시)
 const char* TrainError(const World& world, UnitHandle building, UnitKind kind);
 const char* BuildError(const World& world, int team, UnitKind kind, Vector2 center);
