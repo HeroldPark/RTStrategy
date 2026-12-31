@@ -19,6 +19,7 @@ const std::unordered_map<std::string, std::string>& Table()
         // 유닛/건물 이름 (DisplayName, 버튼 라벨, 생산 대기열 표시가 함께 쓴다)
         { "일꾼", "Worker" },
         { "병사", "Soldier" },
+        { "해병", "Marine" },
         { "전투기", "Fighter" },
         { "드론", "Drone" },
         { "항공모함", "Carrier" },
@@ -56,6 +57,9 @@ const std::unordered_map<std::string, std::string>& Table()
         { "인구 +", "Supply +" },
         { "광물 채집과 건설 · ", "Gather minerals and build · " },
         { "전투 유닛 · ", "Combat unit · " },
+        { "지상 전투 유닛 (공중은 못 침) · ", "Ground combat unit (cannot hit air) · " },
+        { "공중까지 쏘는 지상 유닛 · ", "Ground unit that can also hit air · " },
+        { "공중을 칠 수 없습니다 (해병·전투기)", "These units cannot hit air (use Marines or Fighters)" },
         { "광물 ", "Minerals " },
         { "초", "s" },
 
@@ -87,8 +91,8 @@ const std::unordered_map<std::string, std::string>& Table()
         { "고도 %d", "Elevation %d" },
 
         // 선택 패널 (render.cpp DrawSelectionPanel)
-        { "선택:  일꾼 %d   병사 %d   전투기 %d   건물 %d",
-          "Selected:  Workers %d   Soldiers %d   Fighters %d   Buildings %d" },
+        { "선택:  일꾼 %d   보병 %d   공중 %d   건물 %d",
+          "Selected:  Workers %d   Infantry %d   Air %d   Buildings %d" },
         { "격납고가 가득 찼습니다", "The carrier's bays are full" },
         { "전체 체력 %d%%", "Total HP %d%%" },
 

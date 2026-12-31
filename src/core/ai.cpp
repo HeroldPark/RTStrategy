@@ -74,6 +74,7 @@ void UpdateAi(World& world, AiState& ai)
     const Unit* enemyBase = nullptr;
     UnitHandle  baseHandle, enemyBaseHandle;
     int         depotsBuilding = 0, barracksCount = 0, airfieldCount = 0, carrierCount = 0, workerCount = 0;
+    int         soldierCount = 0, marineCount = 0;
 
     // 병사·전투기·모함을 함께 "병력(army)"으로 다룬다: 방어도 공격도 같이 나간다.
     // (드론은 모함에 매여 움직이므로 명령 대상이 아니다)
@@ -122,7 +123,10 @@ void UpdateAi(World& world, AiState& ai)
             if (u.order == UnitOrder::Idle || u.order == UnitOrder::Move) idleArmy.push_back(h);
             break;
         case UnitKind::Soldier:
+        case UnitKind::Marine:
         case UnitKind::Fighter:
+            if (u.kind == UnitKind::Soldier) ++soldierCount;
+            if (u.kind == UnitKind::Marine) ++marineCount;
             // 도착해서 Move로 남아 있는 병력도 쉬는 것으로 본다
             if (u.order == UnitOrder::Idle || u.order == UnitOrder::Move) idleArmy.push_back(h);
             break;
@@ -227,7 +231,21 @@ void UpdateAi(World& world, AiState& ai)
     }
 
     trainFrom(airfields, UnitKind::Fighter);
-    trainFrom(barracks, UnitKind::Soldier);
+
+    // 병영은 병사와 해병을 섞어 뽑는다. 병사는 공중을 못 치므로 해병이 없으면
+    // 적 전투기·모함 앞에서 아무것도 할 수 없다. 대략 병사 둘에 해병 하나.
+    for (UnitHandle b : barracks)
+    {
+        const UnitKind kind = (marineCount * 2 < soldierCount) ? UnitKind::Marine : UnitKind::Soldier;
+        if (!Resolve(world, b)->queue.empty() || minerals < StatsOf(kind).cost ||
+            room < StatsOf(kind).supplyUsed)
+            continue;
+        issue(Command::Train(b, kind));
+        minerals -= StatsOf(kind).cost;
+        room     -= StatsOf(kind).supplyUsed;
+        if (kind == UnitKind::Marine) ++marineCount;
+        else ++soldierCount;
+    }
 
     // 모함의 빈 격납고를 채운다 (TrainError가 한도를 막아 준다)
     for (UnitHandle c : carriers)

@@ -92,7 +92,12 @@ std::vector<UiButton> CommandButtons(const World& world, const Selection& select
         if (hasBase)
             add(UiAction::TrainWorker, "일꾼", keys.train, Tr(lang, "광물 채집과 건설 · ") + price(UnitKind::Worker));
         if (hasBarracks)
-            add(UiAction::TrainSoldier, "병사", keys.train, Tr(lang, "전투 유닛 · ") + price(UnitKind::Soldier));
+        {
+            add(UiAction::TrainSoldier, "병사", keys.train,
+                Tr(lang, "지상 전투 유닛 (공중은 못 침) · ") + price(UnitKind::Soldier));
+            add(UiAction::TrainMarine, "해병", keys.train2,
+                Tr(lang, "공중까지 쏘는 지상 유닛 · ") + price(UnitKind::Marine));
+        }
         if (hasAirfield)
         {
             add(UiAction::TrainFighter, "전투기", keys.train,

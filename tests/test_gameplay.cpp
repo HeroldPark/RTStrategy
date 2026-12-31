@@ -380,19 +380,81 @@ TEST(Air_FliersStayInsideTheMap)
     }
 }
 
-TEST(Air_GroundUnitShootsFighterOverhead)
+TEST(Air_SoldierCannotShootAirButMarineCan)
 {
-    // 사거리를 높이까지 포함해 재면 비행 고도(110) 때문에 병사(사거리 60)가 영영 못 맞힌다.
-    // 지상 평면에서만 재기 때문에 바로 위의 전투기를 쏠 수 있어야 한다.
-    World            world;
-    const UnitHandle soldier = SpawnUnit(world, Vector2{ 0.0f, 0.0f }, UnitKind::Soldier, TEAM_PLAYER);
-    const UnitHandle fighter = SpawnUnit(world, Vector2{ 30.0f, 0.0f }, UnitKind::Fighter, TEAM_ENEMY);
-    EnqueueCommand(world, Command::Hold({ soldier })); // 쫓아가지 않고 사거리 안의 적만 친다
+    // 지상 보병 중 대공 사격이 되는 것은 해병뿐이다. 병사는 머리 위 전투기를 건드리지 못한다.
+    for (UnitKind ground : { UnitKind::Soldier, UnitKind::Marine })
+    {
+        World            world;
+        const UnitHandle shooter = SpawnUnit(world, Vector2{ 0.0f, 0.0f }, ground, TEAM_PLAYER);
+        const UnitHandle fighter = SpawnUnit(world, Vector2{ 30.0f, 0.0f }, UnitKind::Fighter, TEAM_ENEMY);
+        EnqueueCommand(world, Command::Hold({ shooter })); // 쫓아가지 않고 사거리 안의 적만 친다
 
-    CHECK(Resolve(world, fighter)->position.z >= FLIGHT_HEIGHT - 1e-3);
+        CHECK(Resolve(world, fighter)->position.z >= FLIGHT_HEIGHT - 1e-3);
+        RunTicks(world, 60);
+        if (ground == UnitKind::Soldier) CHECK(Resolve(world, fighter)->hp == StatsOf(UnitKind::Fighter).maxHp);
+        else CHECK(Resolve(world, fighter)->hp < StatsOf(UnitKind::Fighter).maxHp);
+        // 전투기는 어느 쪽이든 지상을 친다 (일방적으로 맞기만 하는 쪽은 병사다)
+        CHECK(Resolve(world, shooter)->hp < StatsOf(ground).maxHp);
+    }
+}
+
+TEST(Air_SoldierIgnoresAnAttackOrderOnAFlier)
+{
+    // 칠 수 없는 상대를 지정하면 끝없이 쫓아다니지 않고 명령을 버린다
+    World            world   = Field(40, 30);
+    const UnitHandle soldier = SpawnUnit(world, At(world.map, 5, 5), UnitKind::Soldier, TEAM_PLAYER);
+    const UnitHandle fighter = SpawnUnit(world, At(world.map, 25, 20), UnitKind::Fighter, TEAM_ENEMY);
+    const Vector3    start   = Resolve(world, soldier)->position;
+
+    EnqueueCommand(world, Command::Attack({ soldier }, fighter));
+    RunTicks(world, 20 * 10);
+    CHECK(Resolve(world, soldier)->order != UnitOrder::Attack);
+    CHECK(Dist(Resolve(world, soldier)->position, start) < TILE_SIZE); // 쫓아가지 않았다
+    CHECK(Resolve(world, fighter)->hp == StatsOf(UnitKind::Fighter).maxHp);
+}
+
+TEST(Air_MarineStillFightsOnTheGround)
+{
+    World            world = Field(30, 20);
+    SpawnUnit(world, At(world.map, 5, 5), UnitKind::Marine, TEAM_PLAYER);
+    const UnitHandle enemy = SpawnUnit(world, At(world.map, 7, 5), UnitKind::Soldier, TEAM_ENEMY);
     RunTicks(world, 60);
-    CHECK(Resolve(world, fighter)->hp < StatsOf(UnitKind::Fighter).maxHp);
-    CHECK(Resolve(world, soldier)->hp < StatsOf(UnitKind::Soldier).maxHp); // 전투기도 지상을 친다
+    CHECK(Resolve(world, enemy) == nullptr || Resolve(world, enemy)->hp < StatsOf(UnitKind::Soldier).maxHp);
+}
+
+TEST(Air_DronesAndCarriersAlsoNeedAntiAir)
+{
+    // 전투기만이 아니라 드론·모함도 공중이다: 병사는 못 치고 해병은 친다
+    for (UnitKind ground : { UnitKind::Soldier, UnitKind::Marine })
+    {
+        // (1) 드론. 모함은 멀리 둔다 — 모함 곁에 있으면 바로 다시 실려 사라진다.
+        {
+            World world = Field(40, 30);
+            SpawnUnit(world, At(world.map, 5, 5), ground, TEAM_PLAYER);
+            const UnitHandle carrier = SpawnUnit(world, At(world.map, 20, 20), UnitKind::Carrier, TEAM_ENEMY);
+            Resolve(world, carrier)->drones = 0; // 추가 출격은 이 테스트의 관심사가 아니다
+            const UnitHandle drone = SpawnUnit(world, At(world.map, 6, 5), UnitKind::Drone, TEAM_ENEMY);
+            Resolve(world, drone)->carrier = carrier; // 모함이 없는 드론은 바로 사라진다
+            RunTicks(world, 40);
+
+            const Unit* d = Resolve(world, drone);
+            if (ground == UnitKind::Soldier) CHECK(d != nullptr && d->hp == StatsOf(UnitKind::Drone).maxHp);
+            else CHECK(d == nullptr || d->hp < StatsOf(UnitKind::Drone).maxHp);
+        }
+        // (2) 모함
+        {
+            World world = Field(40, 30);
+            SpawnUnit(world, At(world.map, 5, 5), ground, TEAM_PLAYER);
+            const UnitHandle carrier = SpawnUnit(world, At(world.map, 6, 5), UnitKind::Carrier, TEAM_ENEMY);
+            Resolve(world, carrier)->drones = 0; // 드론 반격 없이 모함만 본다
+            RunTicks(world, 40);
+
+            const Unit* c = Resolve(world, carrier);
+            if (ground == UnitKind::Soldier) CHECK(c != nullptr && c->hp == StatsOf(UnitKind::Carrier).maxHp);
+            else CHECK(c == nullptr || c->hp < StatsOf(UnitKind::Carrier).maxHp);
+        }
+    }
 }
 
 TEST(Air_GroundAndAirDoNotPushEachOther)

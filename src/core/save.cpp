@@ -16,7 +16,7 @@ namespace rts
 namespace
 {
 
-constexpr std::uint32_t kVersion     = 5; // v5: 드론 항공모함 — Unit에 carrier/drones 추가, UnitKind 값이 또 밀렸다
+constexpr std::uint32_t kVersion     = 6; // v6: 해병 추가 — UnitKind에 Marine이 끼어들어 값이 또 밀렸다
 constexpr std::uint32_t kWorldMagic  = 0x57535452; // "RTSW"
 constexpr std::uint32_t kGameMagic   = 0x47535452; // "RTSG"
 constexpr std::uint32_t kReplayMagic = 0x52535452; // "RTSR"

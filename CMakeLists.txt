@@ -12,7 +12,17 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # VS Code IntelliSense(clangd/cpptools)용 build/compile_commands.json 생성
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(RTS_BUILD_TESTS "rts_tests 단위 테스트 빌드" ON)
+# rts_tests는 기본적으로 빌드하지만, 크로스컴파일(mingw-w64 등)일 때는 기본값을 OFF로 한다:
+# rts_tests.exe 자체는 크로스컴파일로 빌드되나 RTS_ASSET_DIR이 빌드 머신의 리눅스 절대경로로
+# 박혀서 Windows에서 실행하면 에셋을 못 찾는다. -DRTS_BUILD_TESTS=ON을 명시하면 그 값이 우선한다.
+if(NOT DEFINED RTS_BUILD_TESTS)
+    if(CMAKE_CROSSCOMPILING)
+        set(RTS_BUILD_TESTS OFF)
+    else()
+        set(RTS_BUILD_TESTS ON)
+    endif()
+endif()
+option(RTS_BUILD_TESTS "rts_tests 단위 테스트 빌드" ${RTS_BUILD_TESTS})
 
 # 빌드 타입을 지정하지 않았으면 Release를 기본값으로 사용한다.
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)

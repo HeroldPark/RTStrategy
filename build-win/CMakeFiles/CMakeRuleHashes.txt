@@ -1,0 +1,4 @@
+# Hashes of file build rules.
+39c407c825a3e50fc59e464d79e8f296 CMakeFiles/rts_assets
+49619c791ce44074876807c5727c32da _deps/raylib-build/CMakeFiles/uninstall
+48da2b223a00971fb441ac26cebd1381 _deps/raylib-build/raylib/external/glfw/src/CMakeFiles/update_mappings

@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/ubuntu/workspace/RTStrategy/build-win/_deps/raylib-subbuild/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

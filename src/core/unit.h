@@ -17,7 +17,8 @@ namespace rts
 enum class UnitKind : std::uint8_t
 {
     Worker,
-    Soldier,
+    Soldier,  // 병사: 지상만 친다 (공중은 해병·전투기·드론의 몫)
+    Marine,   // 해병: 대공 사격이 되는 지상군. 사거리가 길고 비싸다
     Fighter,  // 전투기: 지형을 무시하고 나는 유닛
     Drone,    // 드론: 항공모함에서 출격하는 소형 요격기 (따로 명령할 수 없다)
     Carrier,  // 드론 항공모함: 드론을 싣고 다니며 교전할 때 내보낸다
@@ -43,6 +44,19 @@ inline bool IsStructure(UnitKind kind) { return StatsOf(kind).tiles > 0; }
 inline bool IsFlying(UnitKind kind)
 {
     return kind == UnitKind::Fighter || kind == UnitKind::Drone || kind == UnitKind::Carrier;
+}
+
+// 스스로 적을 찾아 싸우는 종류. 일꾼은 여기 없지만 공격 명령을 받으면 때린다.
+inline bool IsArmed(UnitKind kind)
+{
+    return kind == UnitKind::Soldier || kind == UnitKind::Marine || kind == UnitKind::Fighter ||
+           kind == UnitKind::Drone;
+}
+
+// 공중을 칠 수 있는 종류. 지상 보병 중에는 해병만 된다 — 병사로는 전투기를 떨어뜨릴 수 없다.
+inline bool CanHitAir(UnitKind kind)
+{
+    return kind == UnitKind::Marine || kind == UnitKind::Fighter || kind == UnitKind::Drone;
 }
 
 // 개체가 따르고 있는 명령
@@ -130,6 +144,13 @@ inline Rectangle FootprintOf(const Unit& u)
 {
     const float size = StatsOf(u.kind).tiles * TILE_SIZE;
     return Rectangle{ u.position.x - size * 0.5f, u.position.y - size * 0.5f, size, size };
+}
+
+// attacker가 victim을 때릴 수 있는가. 공중에 뜬 상대는 대공 사격이 되는 쪽만 칠 수 있다.
+// 탐색(FindEnemy) · 교전 유지(Engage) · 공격 명령(Decide) · 실제 피해(ResolveAttacks) 네 곳에서 모두 본다.
+inline bool CanAttack(const Unit& attacker, const Unit& victim)
+{
+    return !IsFlying(victim.kind) || CanHitAir(attacker.kind);
 }
 
 // 개체 몸체에서 point에 가장 가까운 점까지의 거리 (몸체 안이면 0). 높이차를 포함한다.

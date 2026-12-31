@@ -175,7 +175,8 @@ const char* TrainError(const World& world, UnitHandle building, UnitKind kind)
     const Unit* b = Resolve(world, building);
     if (b == nullptr) return "건물이 없습니다";
     const bool canTrain = (b->kind == UnitKind::Base && kind == UnitKind::Worker) ||
-                          (b->kind == UnitKind::Barracks && kind == UnitKind::Soldier) ||
+                          (b->kind == UnitKind::Barracks &&
+                           (kind == UnitKind::Soldier || kind == UnitKind::Marine)) ||
                           (b->kind == UnitKind::Airfield &&
                            (kind == UnitKind::Fighter || kind == UnitKind::Carrier)) ||
                           (b->kind == UnitKind::Carrier && kind == UnitKind::Drone);

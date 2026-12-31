@@ -379,6 +379,7 @@ UnitHandle FindEnemy(const World& world, const Unit& u, float range, std::vector
     {
         const Unit& other = world.units[j];
         if (!other.alive || !IsHostile(u, other) || !CanSee(world, u.team, other)) continue;
+        if (!CanAttack(u, other)) continue; // 병사는 머리 위 전투기를 고르지 않는다
 
         const float d = GroundDistanceToBody(other, u.position);
         if (d > range) continue;
@@ -423,7 +424,8 @@ bool Engage(const World& world, Unit& u, std::uint32_t index, float range, bool 
             std::vector<int>& scratch)
 {
     const Unit* enemy = Resolve(world, u.engage);
-    if (enemy != nullptr && GroundDistanceToBody(*enemy, u.position) > (chase ? range * 1.5f : range))
+    if (enemy != nullptr && (!CanAttack(u, *enemy) ||
+                             GroundDistanceToBody(*enemy, u.position) > (chase ? range * 1.5f : range)))
     {
         enemy    = nullptr;
         u.engage = UnitHandle{};
@@ -490,8 +492,8 @@ bool DecideGather(World& world, Unit& u, Vector2& goal)
 bool Decide(World& world, std::uint32_t index, Vector2& goal, std::vector<int>& scratch)
 {
     Unit&      u      = world.units[index];
-    const bool combat = u.kind == UnitKind::Soldier || u.kind == UnitKind::Fighter ||
-                        u.kind == UnitKind::Drone || u.kind == UnitKind::Carrier;
+    // 모함은 스스로 쏘지 않지만 적을 "찾아야" 드론을 내보낼 수 있다
+    const bool combat = IsArmed(u.kind) || u.kind == UnitKind::Carrier;
 
     // 드론은 플레이어의 명령을 받지 않는다. 모함에서 DRONE_LEASH 안에 머무르며 적을 요격하고,
     // 적이 없으면 모함으로 돌아간다 (UpdateCarriers가 가까워진 드론을 다시 싣는다).
@@ -542,9 +544,10 @@ bool Decide(World& world, std::uint32_t index, Vector2& goal, std::vector<int>& 
     case UnitOrder::Attack:
     {
         const Unit* victim = Resolve(world, u.targetUnit);
-        if (victim == nullptr)
+        if (victim == nullptr || !CanAttack(u, *victim))
         {
-            SetOrder(u, UnitOrder::Idle); // 대상 사망: 대기 상태의 자동 탐색이 다음 상대를 찾는다
+            // 대상 사망 또는 칠 수 없는 상대(공중): 대기로 돌려 자동 탐색에 맡긴다
+            SetOrder(u, UnitOrder::Idle);
             return false;
         }
         // 안개 속으로 사라지면 마지막으로 쫓던 곳까지만 간다
@@ -791,15 +794,16 @@ void ResolveAttacks(World& world)
 
         // 모함은 무장이 없다(공격 0): 교전은 전부 드론이 한다. 공격 명령을 받아도 쏘지 않는다.
         if (StatsOf(u.kind).damage <= 0) continue;
-        const bool armed = u.kind == UnitKind::Soldier || u.kind == UnitKind::Fighter ||
-                           u.kind == UnitKind::Drone;
         const bool attacking = u.order == UnitOrder::Attack ||
-                               (armed && (u.order == UnitOrder::Idle || u.order == UnitOrder::Hold ||
-                                          u.order == UnitOrder::AttackMove || u.order == UnitOrder::Patrol));
+                               (IsArmed(u.kind) &&
+                                (u.order == UnitOrder::Idle || u.order == UnitOrder::Hold ||
+                                 u.order == UnitOrder::AttackMove || u.order == UnitOrder::Patrol));
         if (!attacking) continue;
 
         const Unit* victim = Resolve(world, u.engage);
-        if (victim == nullptr || !IsHostile(u, *victim) || !InAttackRange(u, *victim)) continue;
+        if (victim == nullptr || !IsHostile(u, *victim) || !CanAttack(u, *victim) ||
+            !InAttackRange(u, *victim))
+            continue;
 
         hits.push_back({ u.engage, StatsOf(u.kind).damage });
         u.cooldown    = StatsOf(u.kind).cooldownTicks;

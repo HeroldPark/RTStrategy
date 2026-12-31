@@ -36,6 +36,11 @@ LIBGL_ALWAYS_SOFTWARE=1 ./build/rts_starter
 # Linux 배포 번들 (runs tests first, aborts on failure) → dist/rts_starter-<ver>-linux-x86_64.tar.gz (+ .sha256), 그리고 ~/rts/로 복사
 # (INSTALL_DIR=<path>로 위치 변경, INSTALL_DIR= 로 복사 생략)
 bash scripts/package.sh
+
+# Windows용 크로스컴파일 (mingw-w64 설치 필요: sudo apt-get install g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix)
+cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw-w64.cmake && cmake --build build-win -j
+# Windows 배포 번들 (rts_starter.exe 등) → dist/rts_starter-<ver>-windows-x86_64.zip
+bash scripts/package-win.sh
 ```
 
 - Default build type is `Release` (set in `CMakeLists.txt` when none is given).
@@ -43,6 +48,7 @@ bash scripts/package.sh
 - Sources are listed explicitly in `CMakeLists.txt` (no GLOB). Put pure simulation code in `src/core/` and add it to `rts_core`. Window/input/drawing code goes in its domain folder and into `rts_starter`.
 - `.vscode/` has tasks (build/test/run/build-debug/package), gdb launch configs, and IntelliSense via `build/compile_commands.json` (`CMAKE_EXPORT_COMPILE_COMMANDS`).
 - `scripts/package.sh` builds into a separate `build-release/` (static libstdc++/libgcc, stripped) so the dev `build/` is untouched. Version comes from `project(rts_starter VERSION x.y.z)` in `CMakeLists.txt`. The binary needs the same or newer glibc than the build machine.
+- `cmake/toolchain-mingw-w64.cmake` cross-compiles `rts_starter.exe` for Windows (raylib + libstdc++/libgcc all static). `RTS_BUILD_TESTS` defaults to `OFF` when `CMAKE_CROSSCOMPILING` (the normal-variable-before-`option()` pattern in `CMakeLists.txt`, so an explicit `-DRTS_BUILD_TESTS=ON` still wins) — `rts_tests.exe` builds but can't find assets on Windows since `RTS_ASSET_DIR` bakes in the build machine's Linux path. `scripts/package-win.sh` builds the zip bundle; it skips tests (cross-compiled) and assumes the native `build/`'s `ctest` already passed.
 - Tests use a tiny in-repo framework (`tests/test_framework.h`: `TEST`, `CHECK`, `CHECK_NEAR`). There is no lint/format configuration.
 - Configure errors like "RandR/Xinerama/X Shape headers not found" mean missing X11 dev packages; see the apt command in `README.md` (use `libgl-dev`, not `libgl1-dev`).
 - `CMakeLists.txt` sets `CMAKE_POLICY_VERSION_MINIMUM 3.5` on CMake ≥ 4.0 so raylib's bundled GLFW still configures. Keep it.
@@ -91,6 +97,8 @@ Folders map 1:1 to harness domains. Includes are relative to `src/` (`#include "
 
 **Entities.** Buildings and mines live in the same `World::units` slots as mobile units (`IsStructure`), occupy tiles, and are balanced via `StatsOf(kind)` in `core/unit.h`. `SpawnUnit`/`SpawnStructure` can reallocate the vector: don't hold `Unit*`/`Unit&` across them. Team-stamped commands only affect that team; the AI must act only through commands.
 
+**Who can shoot what.** Three predicates in `core/unit.h` decide combat, and adding a unit kind means revisiting all three: `IsFlying` (can it be hit only by anti-air), `IsArmed` (does it look for targets on its own — the worker is deliberately absent, it only fires on an explicit Attack order), and `CanHitAir` (**only Marine, Fighter and Drone**; a Soldier cannot touch anything airborne). `CanAttack(attacker, victim)` combines them and is checked in **four** places — `FindEnemy` (don't pick it), `Engage` (drop it), `Decide`'s Attack case (discard the order instead of chasing forever) and `ResolveAttacks` (don't damage it). Missing any one of them produces a different flavour of bug: a unit that chases but never fires, or one that refuses to auto-attack yet obeys a manual order.
+
 **Air units.** `IsFlying(kind)` (`core/unit.h`, currently just `Fighter`) is a property of the *kind*, not a balance value, so it is not in `rules.json`. A flier skips pathfinding entirely (`Navigate` goes direct), ignores walls/cliffs/buildings (no `PushOutOfWalls`, skipped by `EjectUnits`, formation slots are not snapped with `NearestPassable`), and rides at terrain height + `FLIGHT_HEIGHT` instead of on the ground. Separation only happens within a layer (`IsFlying(a) != IsFlying(b)` → skip). Because nothing else stops them, `Placed()` clamps fliers inside the map (`InsideMap`) — `IsWall` reports out-of-bounds tiles as *not* walls, so without that a flier simply leaves the map. **Attack range is measured on the ground plane** (`GroundDistanceToBody`), not in 3D — with height included, a soldier (range 60) could never hit a flier at height 110, so ground and air could not fight each other. `DistanceToBody` (3D) stays for "is it actually touching" checks (gather/build). Adding a unit kind also means touching `BuildError`/`TrainError` (both hardcode which kinds are buildable/trainable), `Decide` + `ResolveAttacks` (which kinds are armed), and the renderer's name table / sprite row / model index.
 
 **Drone carriers.** `UnitKind::Carrier` flies, has **no weapon of its own** (`damage` 0 — `ResolveAttacks` skips anything with damage ≤ 0) and carries drones: `Unit::drones` is how many are stowed, and each live `UnitKind::Drone` points back with `Unit::carrier`. "How many does it have" is therefore `DroneTotal` (stowed + launched), which is what `TrainError` caps at `CARRIER_DRONES_MAX`. `UpdateCarriers` (a pass in `SimulateTick`) launches one drone per tick while the carrier has an engage target in range, re-stows drones that come back within `DRONE_DOCK_RANGE` when nobody is fighting, and deletes drones whose carrier is gone. Drones ignore `Unit::order` entirely — `Decide` handles them before the switch (stay inside `DRONE_LEASH` of the carrier, auto-engage, otherwise fly home) — and the input layer refuses to select them. The carrier's production goes through the normal `queue`, but `AdvanceProduction` special-cases it: a finished drone increments `drones` instead of spawning a unit.
@@ -111,7 +119,7 @@ Folders map 1:1 to harness domains. Includes are relative to `src/` (`#include "
 - The default map is generated too: the terrain in `assets/maps/default.txt` (walls + elevations) comes from `python3 tools/gen_map.py` (fixed seed, noise + cellular automata, 180° rotational symmetry enforced). Edit the script's constants and regenerate; edit the output and the next run overwrites it.
 - Runtime assets live in `assets/`; a POST_BUILD step copies them next to the binary and `scripts/package.sh` bundles them. Load them relative to `GetApplicationDirectory()`.
 - Balance values (per-kind stats, start resources, AI timing) live in `core/rules.h` with the same defaults in `assets/data/rules.json` (a test checks they match). Engine constants stay in `src/core/config.h`. The README and user manual tables mirror both.
-- `core/save.cpp` serializes every field of `World`/`Unit`/`Command`/`AiState`: when adding a field, add it to `Visit` and bump `kVersion` (currently 5; v3 = the 3D switch — `Vector3` positions, `TileMap::levels`; v4 = air units; v5 = drone carriers — `Unit::carrier`/`drones`. v4 and v5 also shifted the `UnitKind` values).
+- `core/save.cpp` serializes every field of `World`/`Unit`/`Command`/`AiState`: when adding a field, add it to `Visit` and bump `kVersion` (currently 6; v3 = the 3D switch — `Vector3` positions, `TileMap::levels`; v4 = air units; v5 = drone carriers — `Unit::carrier`/`drones`; v6 = the Marine. v4–v6 each shifted the `UnitKind` values).
 - New simulation behavior gets a test in `tests/test_*.cpp`. A test should fail if the behavior is removed: e.g. checking `previousPosition` needs two ticks, because after one tick it still equals the start position.
 - Any feature addition or user-visible change (controls, settings, menus, balance) must be reflected in both `README.md` (조작법/튜닝 포인트 표 + dev log) and `docs/5. 사용자 설명서.md` (조작법/설정/게임 방법). Update both before calling the work done; don't let one drift ahead of the other.
 
@@ -127,6 +135,8 @@ Folders map 1:1 to harness domains. Includes are relative to `src/` (`#include "
 
 | 날짜       | 변경 내용                                                                                             | 대상 | 사유                                           |
 | ---------- | ----------------------------------------------------------------------------------------------------- | ---- | ---------------------------------------------- |
+| 2026-12-31 | Windows 실행파일 지원: mingw-w64 크로스컴파일 빌드/패키징 명령을 Commands에 추가, `RTS_BUILD_TESTS`가 `CMAKE_CROSSCOMPILING`일 때 기본 OFF임을 명시 | CLAUDE.md | Windows 배포는 처음 추가되는 빌드 대상이라 명령과 전제를 적어 두지 않으면 다음에 또 같은 컴파일 에러(windows.h/raylib.h 재선언 충돌)를 다시 파야 한다 |
+| 2026-12-26 | 대공 사격 구분 반영: Architecture에 "Who can shoot what" 절 추가(IsFlying/IsArmed/CanHitAir 세 술어와 CanAttack을 봐야 하는 네 자리) | CLAUDE.md | 네 곳 중 하나만 빠져도 증상이 제각각이라 한 곳에 적어 둔다 |
 | 2026-12-26 | 드론 항공모함 반영: Architecture에 "Drone carriers" 절 추가(격납/출격 모델, DroneTotal, UpdateCarriers, 드론은 명령·선택 대상이 아님) | CLAUDE.md | 유닛이 다른 유닛을 소유하는 첫 사례라 규칙을 적어 두지 않으면 다시 추적해야 한다 |
 | 2026-12-26 | 공중 유닛(전투기·공항) 추가 반영: Architecture에 "Air units" 절 추가(비행 규칙, 지상 평면 사거리, 유닛 종류를 늘릴 때 같이 고쳐야 하는 자리 목록) | CLAUDE.md | 종류를 추가할 때 빠뜨리기 쉬운 하드코딩 지점이 여러 곳이다 |
 | 2026-12-25 | 2D → 3D 전환 반영: Architecture에 좌표 규약(xy=지상 평면, z=높이, `ToRay`/`FromRay`는 렌더 경계 전용)과 지형 고도 절 추가, `Camera2D`/`BeginMode2D`/`GetScreenToWorld2D` 전제 서술을 `RtsCamera`/`BeginMode3D`/`ScreenRayToGround`로 교체, Conventions에 좌표 규약·맵 파일 기호(`a`~`j`)·`kVersion` 3 명시 | CLAUDE.md | 축 규약이 이 저장소에서 가장 틀리기 쉬운 부분 |

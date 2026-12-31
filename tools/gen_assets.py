@@ -39,8 +39,28 @@ def unit(kind, team, direction, frame):
     a = direction * math.pi / 4
     cx = cy = size / 2
     step = {0: 0, 1: 4, 2: -4, 3: 1}[frame]
-    r = {"soldier": 14, "fighter": 16, "drone": 13, "carrier": 20}.get(kind, 11)
+    r = {"soldier": 14, "marine": 14, "fighter": 16, "drone": 13, "carrier": 20}.get(kind, 11)
     color = TEAMS[team]
+
+    if kind == "marine":  # 해병: 두꺼운 장갑 + 등에 멘 대공 발사관 두 통
+        body = [(-r * 0.5, -r * 0.78), (r * 0.42, -r * 0.6), (r * 0.42, r * 0.6), (-r * 0.5, r * 0.78)]
+        d.polygon(rotated(body, a, cx, cy), fill=shade(color, 0.9), outline=INK, width=SS)
+        for side in (-1, 1):  # 어깨 장갑
+            pad = [(-r * 0.15, side * r * 0.62), (r * 0.32, side * r * 0.62),
+                   (r * 0.32, side * r * 1.02), (-r * 0.15, side * r * 1.02)]
+            d.polygon(rotated(pad, a, cx, cy), fill=shade(color, 1.2), outline=INK, width=SS)
+
+        # 등에 멘 발사관 두 통 (몸통 위로 올라와 보이도록 몸통 뒤에 그린다)
+        for side in (-1, 1):
+            tube = [(-r * 1.15, side * r * 0.08), (-r * 0.15, side * r * 0.08),
+                    (-r * 0.15, side * r * 0.42), (-r * 1.15, side * r * 0.42)]
+            d.polygon(rotated(tube, a, cx, cy), fill=(88, 94, 108, 255), outline=INK, width=SS)
+            circle(d, a, cx, cy, -r * 1.02, side * r * 0.25, r * 0.15, (250, 196, 110, 255))
+
+        circle(d, a, cx, cy, r * 0.05, 0, r * 0.44, shade(color, 1.18))  # 머리
+        d.line(rotated([(r * 0.25, -r * 0.26), (r * 0.49, 0), (r * 0.25, r * 0.26)], a, cx, cy), fill=INK,
+               width=2 * SS)
+        return img.resize((size, size), Image.LANCZOS)
 
     if kind == "drone":  # 드론: 작은 사발 몸체 + 네 팔 끝의 로터
         for sx in (-1, 1):
@@ -145,7 +165,7 @@ def unit(kind, team, direction, frame):
 
 
 # render.cpp의 SpriteKindIndex와 순서가 같아야 한다
-UNIT_SPRITES = ("worker", "soldier", "fighter", "drone", "carrier")
+UNIT_SPRITES = ("worker", "soldier", "marine", "fighter", "drone", "carrier")
 
 
 def units_sheet():

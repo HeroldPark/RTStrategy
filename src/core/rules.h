@@ -14,7 +14,7 @@
 namespace rts
 {
 
-constexpr int UNIT_KIND_COUNT = 10;
+constexpr int UNIT_KIND_COUNT = 11;
 
 // 종류별 능력치 (틱 = 1/20초)
 struct KindStats
@@ -40,6 +40,8 @@ struct Rules
         // name        hp    radius       speed       dmg range   cd  cost build use give tiles sight
         { "Worker",    40,   11.0f,       150.0f,     4,  8.0f,   20, 50,  160,  1,  0,   0,    240.0f },
         { "Soldier",   80,   UNIT_RADIUS, UNIT_SPEED, 10, 60.0f,  20, 75,  200,  2,  0,   0,    280.0f },
+        // 해병: 유일한 대공 지상군. 사거리가 길지만 비싸고 한 방이 약하다.
+        { "Marine",    70,   UNIT_RADIUS, 150.0f,     9,  110.0f, 22, 100, 260,  2,  0,   0,    300.0f },
         // 전투기: 비싸고 무르지만 빠르고 지형을 무시한다. 사거리는 병사보다 길다.
         { "Fighter",   70,   16.0f,       230.0f,     12, 90.0f,  16, 125, 320,  3,  0,   0,    340.0f },
         // 드론: 모함이 내보내는 소형 요격기. 혼자서는 약하고, 인구는 모함이 대신 낸다(0).

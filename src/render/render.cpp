@@ -79,7 +79,7 @@ Color TeamColor(int team)
 const char* DisplayName(UnitKind kind, Language lang)
 {
     // UnitKind 순서와 같아야 한다
-    static const char* names[] = { "일꾼",   "병사", "전투기", "드론",   "항공모함",
+    static const char* names[] = { "일꾼", "병사", "해병",   "전투기", "드론", "항공모함",
                                    "본진", "병영", "공항",   "보급고", "광산" };
     return Tr(lang, names[static_cast<int>(kind)]);
 }
@@ -95,12 +95,13 @@ void Sprite(Texture2D sheet, Rectangle source, Rectangle dest, Color tint = WHIT
 int SpriteKindIndex(UnitKind kind)
 {
     if (kind == UnitKind::Soldier) return 1;
-    if (kind == UnitKind::Fighter) return 2;
-    if (kind == UnitKind::Drone) return 3;
-    if (kind == UnitKind::Carrier) return 4;
+    if (kind == UnitKind::Marine) return 2;
+    if (kind == UnitKind::Fighter) return 3;
+    if (kind == UnitKind::Drone) return 4;
+    if (kind == UnitKind::Carrier) return 5;
     return 0;
 }
-constexpr int kSpriteKinds = 5;
+constexpr int kSpriteKinds = 6;
 
 void UnitSprite(const Unit& u, int facing, int frame, Vector2 center, float scale, Color tint = WHITE)
 {
@@ -956,7 +957,7 @@ void UnloadTerrain()
 //  종류 x 팀마다 한 번만 만들어 두고 DrawModelEx로 그린다 -> 한 기당 드로우콜 한 번.
 //  모델의 정면은 로컬 +X, 발바닥은 y = 0이다 (전투기는 기체 아랫면이 y = 0).
 // ---------------------------------------------------------------------------
-// [0] 운반기 / [1] 강습 보병 / [2] 요격기 / [3] 드론 / [4] 드론 항공모함, [팀] 0 = 파랑, 1 = 빨강
+// [0] 운반기 / [1] 강습 보병 / [2] 해병 / [3] 요격기 / [4] 드론 / [5] 드론 항공모함, [팀] 0 = 파랑, 1 = 빨강
 constexpr int kUnitModelKinds = kSpriteKinds;
 Model g_unitModel[kUnitModelKinds][2]{};
 bool  g_unitModelsLoaded = false;
@@ -1003,6 +1004,36 @@ void BuildSoldierModel(MeshBuilder& b, Color team)
     AddBox(b, { r * 0.26f, r * 1.6f, 0.0f }, { r * 0.12f, r * 0.16f, r * 0.36f }, visor);      // 바이저
     AddBox(b, { r * 0.55f, r * 1.04f, -r * 0.42f }, { r * 1.1f, r * 0.2f, r * 0.2f }, metal);  // 총열
     AddBox(b, { r * 0.05f, r * 0.92f, -r * 0.42f }, { r * 0.3f, r * 0.34f, r * 0.24f }, metalDark);
+}
+
+// 해병: 병사보다 무거운 장갑에 하늘을 겨누는 대공 발사관을 멨다.
+// 위에서 내려다볼 때 병사와 구별되는 표식은 "비스듬히 선 발사관"이다.
+void BuildMarineModel(MeshBuilder& b, Color team)
+{
+    const float r = StatsOf(UnitKind::Marine).radius;
+    const Color armor    = Shade(team, 0.88f);
+    const Color armorLit = Shade(team, 1.3f);
+    const Color metal{ 70, 76, 88, 255 };
+    const Color metalDark{ 44, 48, 58, 255 };
+    const Color visor{ 150, 230, 240, 255 };
+    const Color warhead{ 250, 196, 110, 255 };
+
+    AddBox(b, { 0.0f, r * 0.34f, -r * 0.32f }, { r * 0.46f, r * 0.68f, r * 0.36f }, metalDark); // 다리
+    AddBox(b, { 0.0f, r * 0.34f, r * 0.32f }, { r * 0.46f, r * 0.68f, r * 0.36f }, metalDark);
+    AddBox(b, { 0.0f, r * 1.02f, 0.0f }, { r * 0.7f, r * 0.7f, r * 1.0f }, armor);              // 몸통
+    AddBox(b, { 0.0f, r * 1.3f, -r * 0.6f }, { r * 0.6f, r * 0.34f, r * 0.34f }, armorLit);     // 어깨 장갑
+    AddBox(b, { 0.0f, r * 1.3f, r * 0.6f }, { r * 0.6f, r * 0.34f, r * 0.34f }, armorLit);
+    AddBox(b, { r * 0.02f, r * 1.58f, 0.0f }, { r * 0.46f, r * 0.4f, r * 0.48f }, metalDark);   // 헬멧
+    AddBox(b, { r * 0.26f, r * 1.58f, 0.0f }, { r * 0.12f, r * 0.16f, r * 0.38f }, visor);      // 바이저
+
+    // 등에 멘 대공 발사관: 뒤로 눕히지 않고 앞위로 들어 올려 하늘을 겨눈다
+    AddBox(b, { -r * 0.5f, r * 1.26f, 0.0f }, { r * 0.4f, r * 0.7f, r * 0.7f }, metal);
+    for (int side = -1; side <= 1; side += 2)
+    {
+        const float z = side * r * 0.22f;
+        AddBox(b, { -r * 0.3f, r * 1.75f, z }, { r * 0.26f, r * 0.8f, r * 0.26f }, metal);
+        AddBox(b, { -r * 0.3f, r * 2.2f, z }, { r * 0.2f, r * 0.2f, r * 0.2f }, warhead);
+    }
 }
 
 // 수평으로 누운 삼각판 (날개). 모서리 세 점은 raylib 좌표의 (x, z) 평면,
@@ -1170,9 +1201,10 @@ void LoadUnitModels()
         for (MeshBuilder& mb : parts) mb.Reserve(384);
         BuildWorkerModel(parts[0], team);
         BuildSoldierModel(parts[1], team);
-        BuildFighterModel(parts[2], team);
-        BuildDroneModel(parts[3], team);
-        BuildCarrierModel(parts[4], team);
+        BuildMarineModel(parts[2], team);
+        BuildFighterModel(parts[3], team);
+        BuildDroneModel(parts[4], team);
+        BuildCarrierModel(parts[5], team);
         for (int k = 0; k < kUnitModelKinds; ++k)
         {
             g_unitModel[k][t] = LoadModelFromMesh(parts[k].Upload());
@@ -2105,8 +2137,8 @@ void DrawSelectionPanel(const World& world, const InputState& state)
         if (first == nullptr) first = u;
         if (IsStructure(u->kind)) ++buildings;
         else if (u->kind == UnitKind::Worker) ++workers;
-        else if (u->kind == UnitKind::Fighter) ++fighters;
-        else ++soldiers;
+        else if (IsFlying(u->kind)) ++fighters; // 전투기·항공모함 (드론은 고를 수 없다)
+        else ++soldiers;                        // 병사·해병
         hp    += u->hp;
         maxHp += StatsOf(u->kind).maxHp;
     }
@@ -2115,7 +2147,7 @@ void DrawSelectionPanel(const World& world, const InputState& state)
     if (state.selection.units.size() == 1) DrawUnitInfo(world, *first, panel, state.language);
     else
     {
-        Text(TextFormat(Tr(state.language, "선택:  일꾼 %d   병사 %d   전투기 %d   건물 %d"), workers, soldiers,
+        Text(TextFormat(Tr(state.language, "선택:  일꾼 %d   보병 %d   공중 %d   건물 %d"), workers, soldiers,
                         fighters, buildings),
              panel.x + 12, panel.y + 10, 19, GOLD);
         Text(TextFormat(Tr(state.language, "전체 체력 %d%%"), maxHp > 0 ? hp * 100 / maxHp : 0), panel.x + 12,

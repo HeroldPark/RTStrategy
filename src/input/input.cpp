@@ -361,6 +361,7 @@ void DoAction(World& world, InputState& state, UiAction action)
     {
     case UiAction::TrainWorker:   Train(world, state, UnitKind::Worker); break;
     case UiAction::TrainSoldier:  Train(world, state, UnitKind::Soldier); break;
+    case UiAction::TrainMarine:   Train(world, state, UnitKind::Marine); break;
     case UiAction::TrainFighter:  Train(world, state, UnitKind::Fighter); break;
     case UiAction::TrainCarrier:  Train(world, state, UnitKind::Carrier); break;
     case UiAction::TrainDrone:    Train(world, state, UnitKind::Drone); break;
@@ -426,6 +427,19 @@ void ContextCommand(World& world, InputState& state, Vector2 where, const Unit* 
     const bool enemy = target != nullptr && target->team == TEAM_ENEMY;
     if (enemy)
     {
+        // 공중을 못 치는 유닛만 골라 놓고 공중을 찍으면 아무 일도 일어나지 않는다.
+        // 왜 안 되는지 알려 준다 (대공은 해병·전투기·드론만 된다).
+        if (IsFlying(target->kind))
+        {
+            const bool anyAntiAir = std::any_of(owned.mobile.begin(), owned.mobile.end(), [&](UnitHandle h) {
+                return CanHitAir(Resolve(world, h)->kind);
+            });
+            if (!anyAntiAir)
+            {
+                Say(state, "공중을 칠 수 없습니다 (해병·전투기)");
+                return;
+            }
+        }
         Issue(world, Command::Attack(owned.mobile, handle));
     }
     else if (target != nullptr && !owned.workers.empty() &&
@@ -661,9 +675,12 @@ void UpdateGameInput(World& world, RtsCamera& camera, InputState& state, float a
                 default:                 DoAction(world, state, UiAction::TrainSoldier); break;
                 }
             }
-            // 두 번째 생산 키: 지금은 공항의 항공모함
-            if (IsKeyPressed(state.keys.train2) && building == UnitKind::Airfield)
-                DoAction(world, state, UiAction::TrainCarrier);
+            // 두 번째 생산 키 (병영: 해병, 공항: 항공모함)
+            if (IsKeyPressed(state.keys.train2))
+            {
+                if (building == UnitKind::Barracks) DoAction(world, state, UiAction::TrainMarine);
+                else if (building == UnitKind::Airfield) DoAction(world, state, UiAction::TrainCarrier);
+            }
         }
         if (state.sandbox)
         {

@@ -21,8 +21,12 @@ namespace
 
 std::string BaseDir(const char* variable, const char* fallback)
 {
-    const char* xdg  = std::getenv(variable);
+    const char* xdg = std::getenv(variable);
+#if defined(_WIN32)
+    const char* home = std::getenv("USERPROFILE"); // Windows에는 XDG_*/HOME이 없다
+#else
     const char* home = std::getenv("HOME");
+#endif
     std::string dir  = (xdg != nullptr && xdg[0] == '/') ? std::string(xdg)
                                                          : std::string(home ? home : ".") + fallback;
     dir += "/rts/";
